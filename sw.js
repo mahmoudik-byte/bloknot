@@ -1,5 +1,5 @@
-const CACHE = 'bloknot-v34';
-const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
+const CACHE = 'bloknot-v37-voice';
+const ASSETS = ['./', './index.html', './voice-capture.js', './manifest.json', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));

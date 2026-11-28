@@ -1062,6 +1062,7 @@ async function renderHome(){
   <div class="stick">
   <header class="top"><h1><span class="h-bubble" style="--c:#ffa94d;--cd:#d97f00">${glyphSvg('note')}</span>Блокнот</h1><button class="iconbtn ${syncCfg?'':'off'}" id="sync-ind" onclick="openSync()">${syncIcon()}</button><button class="iconbtn" onclick="mainMenu()">${ic('more')}</button></header>
   <div class="hello">${hello()}</div>
+  <button class="btn gray" onclick="openVoiceCapture()">Надиктовать дела</button>
   ${searchBarHtml('qh','Поиск по всем спискам')}
   </div>
   <div id="results">${await homeBodyHtml(lists)}</div>`;
@@ -2183,12 +2184,18 @@ async function disableSync(){
   setSync({err:'', last:0}); closeModal(); render(); toast('Синхронизация выключена');
 }
 
+</script>
+<script src="./voice-capture.js"></script>
+<script>
 /* ---------- запуск ---------- */
 (async()=>{
   db=await openDB();
   await seed();
   await loadSyncCfg();
   render();
+  const entry=new URLSearchParams(location.search);
+  if(entry.get('capture')==='1') await openVoiceCapture();
+  else if(entry.get('task')){const task=entry.get('task');await syncNow();await jumpToNote(task);}
   if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   if('serviceWorker' in navigator && location.protocol==='https:')
     navigator.serviceWorker.register('./sw.js').catch(()=>{});
