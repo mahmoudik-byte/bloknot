@@ -1,6 +1,6 @@
-// Блокнот · виджет «Срочное» для приложения Scriptable (iPhone).
+// Блокнот · виджет для приложения Scriptable (iPhone).
 // Показывает дела из Блокнота: срочные (отметка «Срочно» или срок сегодня/прошёл) — из «Дел» и отдельно из «Работы»,
-// и остальные дела. Диктовка и карточки открываются в Блокноте.
+// и остальные дела. Диктовка, карточки и полный список открываются в Блокноте.
 // Данные — тот же файл, что синхронизирует Блокнот: github.com/mahmoudik-byte/dela → data/bloknot.json.
 // Ключ GitHub хранится только в «Связке ключей» телефона (Keychain), в скрипте его нет.
 // Параметр: все, срочные, несрочные, сегодня или неделя.
@@ -59,90 +59,195 @@ async function update(token, change, message) {
   throw new Error('файл всё время меняется — попробуй ещё раз');
 }
 
-function presentItems(data, items) {
-  const deleted = new Map();
-  for (const entry of data.deleted || []) {
-    deleted.set(entry.id, Math.max(deleted.get(entry.id) || 0, entry.at));
+// WidgetModes is embedded from ../widget-modes.js so the copied Scriptable file works on its own.
+const WidgetModes = (() => {
+  const labels = { 'все': 'Все', 'срочные': 'Срочные', 'несрочные': 'Обычные', 'сегодня': 'Сегодня', 'неделя': 'Неделя' };
+  const normalize = value => String(value || '').toLowerCase().replace(/ё/g, 'е').trim();
+  function select(value) {
+    const mode = normalize(value);
+    if (mode === 'обычные') return 'несрочные';
+    if (mode === 'на неделе') return 'неделя';
+    return Object.prototype.hasOwnProperty.call(labels, mode) ? mode : 'все';
   }
-  return items.filter(item => !deleted.has(item.id) || deleted.get(item.id) < (item.updatedAt || item.createdAt || 0));
-}
+  function presentItems(data, items) {
+    const deleted = new Map();
+    for (const entry of data.deleted || []) {
+      deleted.set(entry.id, Math.max(deleted.get(entry.id) || 0, entry.at));
+    }
+    return items.filter(item => !deleted.has(item.id) || deleted.get(item.id) < (item.updatedAt || item.createdAt || 0));
+  }
+  function groups(data, value, date = new Date()) {
+    const mode = select(value);
+    const today = new Date(date); today.setHours(0, 0, 0, 0);
+    const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+    const nextMonday = new Date(today); nextMonday.setDate(today.getDate() + (8 - (today.getDay() || 7)));
+    const end = mode === 'сегодня' ? tomorrow : mode === 'неделя' ? nextMonday : null;
+    const urgent = note => Boolean(note.urgent || (note.remindAt && note.remindAt < +tomorrow));
+    const sort = (a, b) => Number(Boolean(b.urgent)) - Number(Boolean(a.urgent)) ||
+      (a.remindAt || Infinity) - (b.remindAt || Infinity) || b.createdAt - a.createdAt;
+    const lists = presentItems(data, data.lists);
+    const notes = presentItems(data, data.notes).filter(note => !note.done &&
+      (!end || (note.remindAt >= +today && note.remindAt < +end)));
+    const items = name => {
+      const list = lists.find(item => normalize(item.name) === name);
+      return list ? notes.filter(note => note.listId === list.id) : [];
+    };
+    const personal = items('дела'), work = items('работа');
+    const candidates = [
+      { key: 'urgent', title: 'Срочно', items: personal.filter(urgent) },
+      { key: 'urgentWork', title: 'Срочно · работа', items: work.filter(urgent) },
+      { key: 'other', title: 'Другие дела', items: personal.filter(note => !urgent(note)) },
+      { key: 'otherWork', title: 'Другая работа', items: work.filter(note => !urgent(note)) },
+    ];
+    const visible = mode === 'срочные' ? candidates.slice(0, 2) : mode === 'несрочные' ? candidates.slice(2) : candidates;
+    return visible.filter(group => group.items.length).map(group => ({ ...group, items: group.items.sort(sort) }));
+  }
+  return Object.freeze({ labels: Object.freeze(labels), normalize, select, presentItems, groups });
+})();
 
+const { labels: MODES, select: selectedMode, presentItems } = WidgetModes;
 const findList = (data, name) => presentItems(data, data.lists).find(l => norm(l.name) === norm(name));
-const MODES = { 'все':'Все', 'срочные':'Срочные', 'несрочные':'Обычные', 'сегодня':'Сегодня', 'неделя':'Неделя' };
-function selectedMode(value) {
-  const mode = norm(value);
-  if (mode === 'обычные') return 'несрочные';
-  if (mode === 'на неделе') return 'неделя';
-  return Object.hasOwn(MODES, mode) ? mode : 'все';
+const URL_BASE = 'https://mahmoudik-byte.github.io/bloknot/';
+const CAPTURE_URL = URL_BASE + '?capture=1';
+const groupColors = { urgent: C.red, urgentWork: C.navy, other: C.muted, otherWork: C.blue };
+const modeKeys = Object.keys(MODES);
+
+function listUrl(mode) {
+  return URL_BASE + '?widget=' + encodeURIComponent(mode);
 }
-function pick(data, value, date = new Date()) {
-  const mode = selectedMode(value);
-  const today = new Date(date); today.setHours(0, 0, 0, 0);
-  const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
-  const nextMonday = new Date(today); nextMonday.setDate(today.getDate() + (8 - (today.getDay() || 7)));
-  const urgent = n => !n.done && (n.urgent || (n.remindAt && n.remindAt < +tomorrow));
-  const dueIn = end => n => n.remindAt >= +today && n.remindAt < +end;
-  const includes = mode === 'сегодня' ? dueIn(tomorrow) : mode === 'неделя' ? dueIn(nextMonday) : () => true;
-  const sort = (a, b) => (b.urgent ? 1 : 0) - (a.urgent ? 1 : 0) || (a.remindAt || 9e15) - (b.remindAt || 9e15) || b.createdAt - a.createdAt;
-  const dela = findList(data, 'Дела'), work = findList(data, 'Работа');
-  const notes = presentItems(data, data.notes);
-  const of = l => l ? notes.filter(n => n.listId === l.id && !n.done && includes(n)) : [];
-  const groups = mode === 'несрочные' ? [] : [
-    { title: 'Срочно', color: C.red, items: of(dela).filter(urgent).sort(sort) },
-    { title: 'Срочно · работа', color: C.navy, items: of(work).filter(urgent).sort(sort) },
-  ];
-  if (mode !== 'срочные') {
-    groups.push({ title: 'Другие дела', color: C.muted, items: of(dela).filter(n => !urgent(n)).sort(sort) });
-    groups.push({ title: 'Другая работа', color: C.blue, items: of(work).filter(n => !urgent(n)).sort(sort) });
+function label(stack, text, size, color = C.text, bold = false) {
+  const item = stack.addText(text);
+  item.font = bold ? Font.boldSystemFont(size) : Font.systemFont(size);
+  item.textColor = color;
+  item.lineLimit = 1;
+  return item;
+}
+function horizontal(stack, spacing = 6) {
+  const line = stack.addStack();
+  line.layoutHorizontally();
+  line.centerAlignContent();
+  line.spacing = spacing;
+  return line;
+}
+function link(stack, text, url, color = C.blue) {
+  const target = stack.addStack();
+  target.url = url;
+  target.setPadding(3, 4, 3, 4);
+  label(target, text, 11, color, true);
+}
+function addControl(stack, title, id) {
+  stack.addButton(title, { id });
+}
+function navigation(widget, state, interactive) {
+  const { mode, menu } = state;
+  const top = horizontal(widget);
+  link(top, 'Блокнот', URL_BASE);
+  top.addSpacer();
+  link(top, 'Диктовка', CAPTURE_URL, C.red);
+  const bar = horizontal(widget);
+  link(bar, MODES[mode] + ' ↗', listUrl(mode));
+  bar.addSpacer();
+  if (!interactive) {
+    link(bar, 'Режимы', listUrl(mode));
+    return;
   }
-  return groups.filter(g => g.items.length);
+  const next = modeKeys[(modeKeys.indexOf(mode) + 1) % modeKeys.length];
+  addControl(bar, '›', 'mode:' + next);
+  addControl(bar, menu ? 'Закрыть' : 'Режимы', menu ? 'menu:close' : 'menu:open');
+}
+function modeMenu(widget, mode) {
+  for (const modes of [modeKeys.slice(0, 3), modeKeys.slice(3)]) {
+    const line = horizontal(widget);
+    for (const key of modes) {
+      addControl(line, (key === mode ? '✓ ' : '') + MODES[key], 'mode:' + key);
+    }
+    if (modes.length === 2) addControl(line, 'Обновить', 'refresh');
+  }
+}
+function row(widget, note, mode, compact, interactive) {
+  const line = horizontal(widget);
+  if (interactive) addControl(line, '✓', 'complete:' + note.id);
+  const details = horizontal(line);
+  if (!compact) details.url = listUrl(mode) + '&task=' + encodeURIComponent(note.id);
+  label(details, note.title || note.text || 'Без названия', compact ? 12 : 13);
+  details.addSpacer();
+  if (note.remindAt && !compact) {
+    const late = note.remindAt < Date.now();
+    const when = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' }).format(note.remindAt);
+    label(details, late ? 'просрочено' : when, 10, late ? C.red : C.muted);
+  }
 }
 
-function row(w, n, color, urlBase) {
-  const r = w.addStack(); r.layoutHorizontally(); r.centerAlignContent(); r.spacing = 6;
-  r.url = urlBase + '?task=' + encodeURIComponent(n.id);
-  if(typeof r.addButton==='function' && Number.parseInt(Device.systemVersion(),10)>=17 && ['medium','large','extraLarge'].includes(config.widgetFamily)){
-    r.addButton('✓', {id:'complete:'+n.id});
-  }
-  const t = r.addText(n.title || n.text || '—'); t.font = Font.systemFont(14); t.textColor = C.text; t.lineLimit = 1;
-  r.addSpacer();
-  if (n.remindAt) {
-    const late = n.remindAt < Date.now(), d = new Date(n.remindAt);
-    const tm = r.addText(late ? 'просрочено' : new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }).format(d));
-    tm.font = Font.semiboldSystemFont(11); tm.textColor = late ? C.red : C.muted;
-  }
-}
+async function buildWidget(token, state, fam, feedback = '') {
+  const { mode, menu } = state;
+  const compact = !['medium', 'large', 'extraLarge', 'extraLargePortrait'].includes(fam);
+  const large = fam !== 'medium' && !compact;
+  const widget = new ListWidget();
+  widget.backgroundColor = C.bg;
+  widget.setPadding(10, 13, 10, 13);
+  widget.url = compact ? listUrl(mode) : URL_BASE;
+  widget.refreshAfterDate = new Date(Date.now() + 10 * 60 * 1000);
 
-async function buildWidget(token, mode) {
-  const w = new ListWidget(); w.backgroundColor = C.bg; w.setPadding(14, 16, 12, 16);
-  const urlBase = 'https://mahmoudik-byte.github.io/bloknot/';
-  w.url = urlBase + '?capture=1';
-  const fam = config.widgetFamily || 'large';
-  w.refreshAfterDate = new Date(Date.now() + 10 * 60 * 1000);
-  const head = w.addStack(); head.layoutHorizontally(); head.centerAlignContent();
-  const hs = SFSymbol.named('bolt.fill'); const hi = head.addImage(hs.image); hi.imageSize = new Size(16, 16); hi.tintColor = C.red;
-  head.addSpacer(5);
-  const ht = head.addText(MODES[selectedMode(mode)]); ht.font = Font.heavySystemFont(17); ht.textColor = C.text;
-  head.addSpacer();
-  const say = head.addStack(); say.url = urlBase + '?capture=1'; say.backgroundColor = new Color('#e03131', 0.14); say.cornerRadius = 11; say.setPadding(4, 9, 4, 9);
-  const st = say.addText('🎙 Диктовка'); st.font = Font.boldSystemFont(12); st.textColor = C.red;
-  w.addSpacer(8);
-  if (!token) { const t = w.addText('Открой этот скрипт в Scriptable и вставь ключ GitHub'); t.font = Font.systemFont(13); t.textColor = C.muted; return w; }
+  const body = widget.addStack();
+  body.layoutVertically();
+  const interactive = !compact && Number.parseInt(Device.systemVersion(), 10) >= 17 && typeof body.addButton === 'function';
+  if (compact) label(body, MODES[mode], 17, C.text, true);
+  else navigation(body, state, interactive);
+  body.addSpacer(5);
+  if (feedback) label(body, feedback, 10, C.red);
+  if (interactive && menu) {
+    modeMenu(body, mode);
+    body.addSpacer();
+    return widget;
+  }
+  if (!token) {
+    label(body, 'Подключи Блокнот в Scriptable', 11, C.muted);
+    return widget;
+  }
+
   let groups;
-  try { groups = pick((await load(token)).data, mode); }
-  catch (e) { const t = w.addText('Не загрузилось: ' + e.message); t.font = Font.systemFont(13); t.textColor = C.red; return w; }
-  let budget = fam === 'large' || fam === 'extraLarge' ? 11 : fam === 'medium' ? 4 : 3;
-  if (!groups.length) { const t = w.addText(mode === 'срочные' ? 'Срочных дел нет' : 'Дел нет'); t.font = Font.systemFont(14); t.textColor = C.muted; }
-  for (const g of groups) {
-    if (budget < 2) break;
-    const gt = w.addText(g.title.toUpperCase() + ' · ' + g.items.length); gt.font = Font.heavySystemFont(10); gt.textColor = g.color;
-    w.addSpacer(3); budget--;
-    for (const n of g.items) { if (budget <= 0) break; row(w, n, g.color, urlBase); w.addSpacer(4); budget--; }
-    w.addSpacer(4);
+  try {
+    groups = WidgetModes.groups((await load(token)).data, mode);
+  } catch (error) {
+    label(body, 'Не загрузилось: ' + error.message, 11, C.red);
+    return widget;
   }
-  w.addSpacer();
-  const d = new Date(), f = w.addText('Проверено ' + pad(d.getHours()) + ':' + pad(d.getMinutes())); f.font = Font.systemFont(9); f.textColor = C.muted;
-  return w;
+  if (!groups.length) label(body, 'В этом режиме дел нет', 12, C.muted);
+  let remaining = compact ? 3 : large ? 8 : 2;
+  for (const group of groups) {
+    if (!remaining) break;
+    if (large) {
+      if (remaining === 1) break;
+      label(body, group.title, 10, groupColors[group.key], true);
+      remaining--;
+    }
+    for (const note of group.items) {
+      if (!remaining) break;
+      row(body, note, mode, compact, interactive);
+      remaining--;
+    }
+  }
+  body.addSpacer();
+  if (compact) label(body, 'Открыть список ↗', 10, C.blue, true);
+  return widget;
+}
+
+function readWidgetState(key, fallback) {
+  if (Keychain.contains(key)) {
+    try {
+      const saved = JSON.parse(Keychain.get(key));
+      return { mode: selectedMode(saved.mode), menu: saved.menu === true };
+    } catch {
+      // Recover from invalid local preferences using the widget parameter.
+    }
+  }
+  return { mode: fallback, menu: false };
+}
+function updateWidgetState(state, action) {
+  if (action === 'menu:open') return { ...state, menu: true };
+  if (action === 'menu:close' || action === 'refresh') return { ...state, menu: false };
+  const mode = action?.startsWith('mode:') && action.slice(5);
+  return modeKeys.includes(mode) ? { mode, menu: false } : state;
 }
 
 // «срочно …» и «по работе …» в начале фразы
@@ -193,28 +298,36 @@ async function markDone(token, id) {
 }
 
 const q = args.queryParameters || {};
-const mode = selectedMode(args.widgetParameter);
+const family = config.widgetFamily || 'large';
+const defaultMode = selectedMode(args.widgetParameter);
+const stateKey = 'bloknot-widget-state:' + family + ':' + defaultMode;
+const previousState = readWidgetState(stateKey, defaultMode);
 if (config.runsInWidget) {
-  const token=await getToken(false), action=args.widgetAction?.id;
-  let feedback='';
-  if(token && typeof action==='string' && action.startsWith('complete:')){
-    try{
-      await update(token, data=>{
-        const task=presentItems(data,data.notes).find(n=>n.id===action.slice(9));
-        if(!task || task.done)return false;
-        task.done=true;task.updatedAt=Date.now();
+  const token = await getToken(false);
+  const id = args.widgetAction?.id;
+  const action = typeof id === 'string' ? id : '';
+  const state = updateWidgetState(previousState, action);
+  if (state !== previousState) Keychain.set(stateKey, JSON.stringify(state));
+  let feedback = '';
+  if (token && action.startsWith('complete:')) {
+    try {
+      await update(token, data => {
+        const task = presentItems(data, data.notes).find(note => note.id === action.slice(9));
+        if (!task || task.done) return false;
+        task.done = true;
+        task.updatedAt = Date.now();
       }, 'Дела: выполнено из виджета');
-    }catch{feedback='Не удалось отметить дело';}
+    } catch {
+      feedback = 'Не удалось отметить дело';
+    }
   }
-  const widget=await buildWidget(token,mode);
-  if(feedback)widget.addText(feedback);
-  Script.setWidget(widget);
+  Script.setWidget(await buildWidget(token, state, family, feedback));
 } else {
   const token = await getToken(true);
   if (token) {
     if (q.say) await say(token);
     else if (q.done) await markDone(token, q.done);
-    else (await buildWidget(token, mode)).presentLarge();
+    else await (await buildWidget(token, previousState, family)).presentLarge();
   }
 }
 Script.complete();

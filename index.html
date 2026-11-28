@@ -573,6 +573,14 @@ html[data-theme=doodle][data-mode=dark] .wi .blob{opacity:.7}
 html[data-theme=doodle] .urgent{background:var(--paper); box-shadow:0 0 0 1.5px color-mix(in srgb,var(--ink) 75%,transparent); border-left:6px solid #e03131}
 html[data-theme=doodle] .ur-title{font-family:"Chalkboard SE","Marker Felt","Comic Sans MS",ui-rounded,sans-serif}
 html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,transparent); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px)}
+.widget-filters{display:flex;gap:8px;overflow:auto;padding:4px 0 10px}
+.widget-filters .btn,.top #widget-voice{width:auto;flex:none;margin:0;padding:8px 10px;font-size:13px}
+.widget-filters [aria-pressed="true"]{background:var(--accent);color:#fff}
+.widget-results h2{font-size:15px;margin:18px 0 6px}
+.widget-task{display:flex;align-items:stretch;gap:6px;margin:6px 0}
+.widget-task button{min-height:44px;border-radius:12px;background:var(--card);color:var(--text)}
+.widget-task button:first-child{min-width:44px;color:var(--accent);font-weight:800}
+.widget-task button:last-child{flex:1;min-width:0;padding:8px 12px;text-align:left;overflow-wrap:anywhere}
 </style>
 </head>
 <body>
@@ -915,7 +923,7 @@ function toast(msg){const t=document.getElementById('toast'); t.textContent=msg;
   clearTimeout(toastTimer); toastTimer=setTimeout(()=>t.classList.remove('show'),2200)}
 
 /* ---------- состояние ---------- */
-const S={screen:'home', listId:null, noteId:null, cat:'all', calYear:null, calMonth:null, expanded:new Set(), qh:'', ql:''};
+const S={screen:'home', listId:null, noteId:null, widgetMode:'все', cat:'all', calYear:null, calMonth:null, expanded:new Set(), qh:'', ql:''};
 const app=document.getElementById('app');
 
 /* ---------- поиск ---------- */
@@ -1047,11 +1055,75 @@ async function render(){
     if(S.screen!=='home') app.classList.add('sub'); else render.seen=true;
     clearTimeout(render.t); render.t=setTimeout(()=>app.classList.remove('enter','sub'),900);
   }
-  if(S.screen==='home'||S.screen==='calendar') applyListTheme(null);
+  if(S.screen==='home'||S.screen==='calendar'||S.screen==='widget') applyListTheme(null);
   if(S.screen==='note') return renderNote();
   if(S.screen==='calendar') return renderCalendar();
   if(S.screen==='list') return renderList();
+  if(S.screen==='widget') return renderWidgetList();
   return renderHome();
+}
+
+function widgetModeUrl(mode){
+  return '?' + new URLSearchParams({widget:WidgetModes.select(mode)});
+}
+function openWidgetList(mode, replace=false){
+  S.screen='widget';
+  S.widgetMode=WidgetModes.select(mode);
+  const state={s:'widget',widgetMode:S.widgetMode};
+  if(replace) history.replaceState(state,'',widgetModeUrl(S.widgetMode));
+  else history.pushState(state,'',widgetModeUrl(S.widgetMode));
+  return render();
+}
+async function renderWidgetList(){
+  const mode=S.widgetMode;
+  const data={lists:await dbAll('lists'),notes:await dbAll('notes')};
+  if(S.screen!=='widget'||S.widgetMode!==mode) return;
+  const groups=WidgetModes.groups(data,mode);
+  const filters=Object.entries(WidgetModes.labels).map(([key,label])=>
+    '<button type="button" class="btn gray" data-mode="'+key+'" aria-pressed="'+(mode===key)+'">'+label+'</button>').join('');
+  app.innerHTML='<div class="stick"><header class="top"><a class="back" href="./" aria-label="Открыть Блокнот">'+ic('chevL')+'</a>'+
+    '<h1>'+WidgetModes.labels[mode]+'</h1><button type="button" class="btn gray" id="widget-voice">Диктовка</button></header>'+
+    '<nav class="widget-filters" aria-label="Режимы">'+filters+'</nav></div>'+
+    '<div class="widget-results" id="widget-results"></div>';
+  app.querySelector('#widget-voice').onclick=()=>openVoiceCapture();
+  for(const button of app.querySelectorAll('[data-mode]')){
+    button.onclick=()=>{if(button.dataset.mode!==S.widgetMode)openWidgetList(button.dataset.mode)};
+  }
+  const results=app.querySelector('#widget-results');
+  if(!groups.length) results.innerHTML='<p class="hint">В этом режиме дел нет</p>';
+  for(const group of groups){
+    const section=document.createElement('section');
+    const heading=document.createElement('h2');
+    heading.textContent=group.title;
+    section.append(heading);
+    for(const note of group.items){
+      const title=note.title||note.text||'Без названия';
+      const row=document.createElement('div');
+      row.className='widget-task';
+      const check=document.createElement('button');
+      check.type='button';
+      check.textContent='✓';
+      check.setAttribute('aria-label','Выполнить: '+title);
+      check.onclick=async()=>{
+        check.disabled=true;
+        try{
+          const fresh=await dbGet('notes',note.id);
+          if(fresh&&!fresh.done){fresh.done=true;await dbPut('notes',fresh)}
+          if(S.screen==='widget')await renderWidgetList();
+        }catch{
+          check.disabled=false;
+          toast('Не удалось отметить дело');
+        }
+      };
+      const task=document.createElement('button');
+      task.type='button';
+      task.textContent=title;
+      task.onclick=()=>jumpToNote(note.id);
+      row.append(check,task);
+      section.append(row);
+    }
+    results.append(section);
+  }
 }
 
 async function renderHome(){
@@ -1460,7 +1532,7 @@ window.addEventListener('popstate',e=>{
   closeModal(); closeViewer();
   const st=e.state;
   if(!st){S.screen='home'}
-  else{S.screen=st.s||'home'; if(st.listId)S.listId=st.listId; if(st.noteId)S.noteId=st.noteId}
+  else{S.screen=st.s||'home'; if(st.listId)S.listId=st.listId; if(st.noteId)S.noteId=st.noteId; if(st.widgetMode) S.widgetMode=st.widgetMode}
   render();
 });
 function setCat(c){S.cat=c; render()}
@@ -2186,16 +2258,23 @@ async function disableSync(){
 
 </script>
 <script src="./voice-capture.js"></script>
+<script src="./widget-modes.js"></script>
 <script>
 /* ---------- запуск ---------- */
 (async()=>{
   db=await openDB();
   await seed();
   await loadSyncCfg();
-  render();
   const entry=new URLSearchParams(location.search);
+  if(entry.has('widget')) await openWidgetList(entry.get('widget'),true);
+  else await render();
   if(entry.get('capture')==='1') await openVoiceCapture();
-  else if(entry.get('task')){const task=entry.get('task');await syncNow();await jumpToNote(task);}
+  else if(entry.get('task')){
+    const task=entry.get('task');
+    await syncNow();
+    if(await dbGet('notes',task)) await jumpToNote(task);
+    else toast('Дело не найдено');
+  }
   if(navigator.storage&&navigator.storage.persist) navigator.storage.persist().catch(()=>{});
   if('serviceWorker' in navigator && location.protocol==='https:')
     navigator.serviceWorker.register('./sw.js').catch(()=>{});
