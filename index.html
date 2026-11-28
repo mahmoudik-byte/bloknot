@@ -581,6 +581,30 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 .widget-task button{min-height:44px;border-radius:12px;background:var(--card);color:var(--text)}
 .widget-task button:first-child{min-width:44px;color:var(--accent);font-weight:800}
 .widget-task button:last-child{flex:1;min-width:0;padding:8px 12px;text-align:left;overflow-wrap:anywhere}
+.home-quick{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.home-quick .btn{width:auto;flex:1 1 auto;margin:0;padding:10px 12px;text-decoration:none}
+.summary-task{display:flex;align-items:center;gap:8px;margin:6px 0;background:var(--card);border-radius:12px}
+.summary-check{display:grid;place-items:center;min-width:44px;min-height:44px;cursor:pointer}
+.summary-check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
+.summary-task button{flex:1;min-width:0;min-height:44px;padding:8px 8px 8px 0;text-align:left;overflow-wrap:anywhere;color:var(--text)}
+.summary-task:has(input:checked) button{text-decoration:line-through;text-decoration-thickness:1px}
+.voice-editor textarea,.voice-editor select{display:block;box-sizing:border-box;max-width:100%;width:100%;min-width:0;min-height:44px;padding:10px 12px;font:inherit;font-size:16px;line-height:1.35;color:var(--text);-webkit-text-fill-color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:10px}
+.voice-editor textarea{white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}
+.voice-editor textarea::placeholder{color:var(--muted);-webkit-text-fill-color:var(--muted);opacity:1}
+.voice-editor :is(textarea,select,button,input):focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.voice-editor fieldset{min-width:0;margin:12px 0;padding:10px 12px;border:1px solid var(--border);border-radius:12px}
+.voice-editor legend,.voice-editor .voice-field{font-weight:650}
+.voice-editor .voice-field{display:block;margin:8px 0}
+.voice-editor .voice-field select{margin-top:4px}
+.voice-editor .voice-select{display:block;position:relative}
+.voice-editor .voice-select select{appearance:none;-webkit-appearance:none;padding-right:36px;text-overflow:ellipsis}
+.voice-editor .voice-select::after{content:"⌄";position:absolute;right:13px;top:10px;color:var(--text);pointer-events:none}
+.voice-editor .voice-source{overflow-wrap:anywhere;font-size:14px}
+.voice-editor .voice-option{display:inline-flex;align-items:center;min-height:44px;gap:6px}
+.voice-editor .voice-option input{width:18px;height:18px;accent-color:var(--accent)}
+.voice-editor .voice-split{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
+.voice-editor .voice-split .btn{min-height:44px;width:auto;margin:0;padding:8px 12px}
+.voice-editor [hidden]{display:none}
 </style>
 </head>
 <body>
@@ -1055,12 +1079,83 @@ async function render(){
     if(S.screen!=='home') app.classList.add('sub'); else render.seen=true;
     clearTimeout(render.t); render.t=setTimeout(()=>app.classList.remove('enter','sub'),900);
   }
-  if(S.screen==='home'||S.screen==='calendar'||S.screen==='widget') applyListTheme(null);
+  if(S.screen==='home'||S.screen==='calendar'||S.screen==='widget'||S.screen==='summary') applyListTheme(null);
   if(S.screen==='note') return renderNote();
   if(S.screen==='calendar') return renderCalendar();
   if(S.screen==='list') return renderList();
   if(S.screen==='widget') return renderWidgetList();
+  if(S.screen==='summary') return renderTaskSummary();
   return renderHome();
+}
+
+async function renderTaskSummary(){
+  const [lists,notes]=await Promise.all([dbAll('lists'),dbAll('notes')]);
+  if(S.screen!=='summary') return;
+  const groups=new Map(lists.filter(list=>list.type==='check')
+    .sort((a,b)=>(a.order||0)-(b.order||0)).map(list=>[list.id,{list,notes:[]}]));
+  for(const note of notes) groups.get(note.listId)?.notes.push(note);
+  app.innerHTML='<div class="stick"><header class="top"><a class="back" href="./" aria-label="Открыть Блокнот">'+ic('chevL')+
+    '</a><h1>Сводка</h1></header></div><div id="summary-results" class="widget-results"></div>';
+  const results=app.querySelector('#summary-results');
+  for(const {list,notes:items} of groups.values()){
+    if(!items.length) continue;
+    const section=document.createElement('section');
+    const heading=document.createElement('h2');
+    heading.textContent=list.name;
+    section.append(heading);
+    for(const note of items.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))){
+      const title=note.title||note.text||'Без названия';
+      const row=document.createElement('div');
+      row.className='summary-task';
+      const label=document.createElement('label');
+      label.className='summary-check';
+      const check=document.createElement('input');
+      check.type='checkbox';
+      check.checked=Boolean(note.done);
+      check.setAttribute('aria-label','Выполнено: '+title);
+      check.onchange=async()=>{
+        const done=check.checked;
+        check.disabled=true;
+        try{
+          if(!await setSummaryDone(note.id,done) && S.screen==='summary') await renderTaskSummary();
+        }catch{
+          check.checked=!done;
+          toast('Не удалось изменить статус дела');
+        }finally{
+          check.disabled=false;
+        }
+      };
+      label.append(check);
+      const task=document.createElement('button');
+      task.type='button';
+      task.textContent=title;
+      task.onclick=()=>jumpToNote(note.id);
+      row.append(label,task);
+      section.append(row);
+    }
+    results.append(section);
+  }
+  if(!results.children.length) results.innerHTML='<p class="hint">В списках пока нет дел</p>';
+}
+
+function setSummaryDone(id,done){
+  return new Promise((resolve,reject)=>{
+    const tx=db.transaction('notes','readwrite'), notes=tx.objectStore('notes');
+    const read=notes.get(id);
+    let found=false, changed=false;
+    read.onsuccess=()=>{
+      const note=read.result;
+      if(!note) return;
+      found=true;
+      if(Boolean(note.done)===done) return;
+      note.done=done;
+      note.updatedAt=Math.max(Date.now(),(note.updatedAt||0)+1);
+      notes.put(note);
+      changed=true;
+    };
+    tx.onabort=()=>reject(tx.error);
+    tx.oncomplete=()=>{if(changed)syncSoon();resolve(found)};
+  });
 }
 
 function widgetModeUrl(mode){
@@ -1134,7 +1229,7 @@ async function renderHome(){
   <div class="stick">
   <header class="top"><h1><span class="h-bubble" style="--c:#ffa94d;--cd:#d97f00">${glyphSvg('note')}</span>Блокнот</h1><button class="iconbtn ${syncCfg?'':'off'}" id="sync-ind" onclick="openSync()">${syncIcon()}</button><button class="iconbtn" onclick="mainMenu()">${ic('more')}</button></header>
   <div class="hello">${hello()}</div>
-  <button class="btn gray" onclick="openVoiceCapture()">Надиктовать дела</button>
+  <div class="home-quick"><a class="btn gray" href="?summary=1">Сводка</a><button class="btn gray" onclick="openVoiceCapture()">Надиктовать дела</button></div>
   ${searchBarHtml('qh','Поиск по всем спискам')}
   </div>
   <div id="results">${await homeBodyHtml(lists)}</div>`;
@@ -2266,7 +2361,11 @@ async function disableSync(){
   await seed();
   await loadSyncCfg();
   const entry=new URLSearchParams(location.search);
-  if(entry.has('widget')) await openWidgetList(entry.get('widget'),true);
+  if(entry.get('summary')==='1'){
+    S.screen='summary';
+    history.replaceState({s:'summary'},'');
+    await render();
+  }else if(entry.has('widget')) await openWidgetList(entry.get('widget'),true);
   else await render();
   if(entry.get('capture')==='1') await openVoiceCapture();
   else if(entry.get('task')){

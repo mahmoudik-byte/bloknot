@@ -26,7 +26,7 @@ function voicePlan(raw, lists, notes) {
 }
 async function openVoiceCapture(){
   const [lists,notes]=await Promise.all([dbAll('lists'),dbAll('notes')]);
-  showModal('<h2>Надиктовать дела</h2><p>Нажми микрофон на клавиатуре iPhone. Между делами говори «следующий пункт».</p><textarea id="voice-input" rows="4" aria-label="Текст диктовки" placeholder="Купить хлеб. По работе отправить отчёт."></textarea><button class="btn" id="voice-preview">Разобрать</button><div id="voice-rows"></div><p id="voice-status" role="status"></p><button class="btn gray" onclick="closeModal()">Закрыть</button>');
+  showModal('<div class="voice-editor"><h2>Надиктовать дела</h2><p>Нажми микрофон на клавиатуре iPhone. Между делами говори «следующий пункт».</p><textarea id="voice-input" rows="4" aria-label="Текст диктовки" placeholder="Купить хлеб. По работе отправить отчёт."></textarea><button class="btn" id="voice-preview">Разобрать</button><div id="voice-rows"></div><p id="voice-status" role="status"></p><button class="btn gray" onclick="closeModal()">Закрыть</button></div>');
   const input=overlay.querySelector('#voice-input'), panel=overlay.querySelector('#voice-rows'), status=overlay.querySelector('#voice-status');
   input.oninput=()=>{panel.replaceChildren();status.textContent='';};
   overlay.querySelector('#voice-preview').onclick=()=>{
@@ -35,24 +35,37 @@ async function openVoiceCapture(){
     if(!plan.length){status.textContent='Сначала введи или надиктуй дела.';return;}
     status.textContent='';
     const names=[...new Set([...lists.map(l=>l.name),...plan.map(x=>x.destination)])];
-    for(const [i,row] of plan.entries()){
+    for(const row of plan){
       const duplicate=row.kind==='add' && notes.some(n=>!n.done&&voiceKey(n.title||n.text)===voiceKey(row.title)&&lists.find(l=>l.id===n.listId)?.name===row.destination);
       const missing=row.kind!=='add'&&!row.matches.length;
       const verb={add:'Добавить',move:'Перенести',done:'Выполнить'}[row.kind];
       const card=document.createElement('fieldset');
-      card.innerHTML=`<label><input type="checkbox" data-use ${!missing&&!duplicate?'checked':''} ${missing?'disabled':''}> ${verb}</label>
-        <p>${esc(row.source)}</p>${missing?'<p>Открытое дело с таким названием не найдено.</p>':''}
-        ${duplicate&&row.kind==='add'?'<p>Такое дело уже есть.</p>':''}
-        ${row.kind==='add'?`<input data-title aria-label="Название дела" value="${esc(row.title)}">`:
-          row.matches.length?`<select data-target aria-label="Какое дело">${row.matches.length>1?'<option value="">Выбери запись</option>':''}${row.matches.map(n=>`<option value="${esc(n.id)}">${esc(lists.find(l=>l.id===n.listId)?.name||'')} · ${esc(n.title||n.text)}</option>`).join('')}</select>`:''}
-        ${row.kind!=='done'?`<select data-list aria-label="Список">${names.map(n=>`<option ${n===row.destination?'selected':''} value="${esc(n)}">${esc(n)}${lists.some(l=>l.name===n)?'':' (создать)'}</option>`).join('')}</select>`:''}`;
+      const listOptions=names.map(n=>`<option ${n===row.destination?'selected':''} value="${esc(n)}">${esc(n)}${lists.some(l=>l.name===n)?'':' (создать)'}</option>`).join('');
+      card.innerHTML=`<legend>${verb}</legend><label class="voice-option"><input type="checkbox" data-use ${!missing&&!duplicate?'checked':''} ${missing?'disabled':''}> Сохранить</label>
+        <p class="voice-source">${esc(row.source)}</p>${missing?'<p>Открытое дело с таким названием не найдено.</p>':''}
+        ${duplicate?'<p>Такое дело уже есть.</p>':''}
+        ${row.kind==='add'?`<label class="voice-field">Название дела<textarea data-title rows="3">${esc(row.title)}</textarea></label>`:
+          row.matches.length?voiceSelect('Какое дело','data-target',(row.matches.length>1?'<option value="">Выбери запись</option>':'')+
+            row.matches.map(n=>`<option value="${esc(n.id)}">${esc(lists.find(l=>l.id===n.listId)?.name||'')} · ${esc(n.title||n.text)}</option>`).join('')):''}
+        ${row.kind!=='done'?voiceSelect('Список','data-list',listOptions):''}
+        ${row.kind==='add'?`<div class="voice-split">
+          <label class="voice-field" data-split-choice hidden>Где разделить<span class="voice-select"><select data-boundary aria-label="Где разделить"></select></span></label>
+          <button type="button" class="btn gray" data-split hidden>Разделить на два</button>
+          <button type="button" class="btn gray" data-merge hidden>Оставить одним делом</button>
+        </div><div data-second hidden><label class="voice-field">Название второго дела<textarea data-second-title rows="3"></textarea></label>
+          ${voiceSelect('Список второго дела','data-second-list',listOptions)}</div>`:''}`;
+      if(row.kind==='add') bindVoiceSplit(card);
       panel.append(card);
     }
     const save=document.createElement('button');save.className='btn';save.textContent='Сохранить выбранное';panel.append(save);
     save.onclick=async()=>{
       const edits=[...panel.querySelectorAll('fieldset')].flatMap((card,i)=>{
         if(!card.querySelector('[data-use]').checked)return [];
-        const row=plan[i];return [{...row,title:card.querySelector('[data-title]')?.value.trim()||'', target:card.querySelector('[data-target]')?.value, list:card.querySelector('[data-list]')?.value}];
+        const row=plan[i];
+        const edit={...row,title:card.querySelector('[data-title]')?.value.trim()||'', target:card.querySelector('[data-target]')?.value, list:card.querySelector('[data-list]')?.value};
+        const second=card.querySelector('[data-second]:not([hidden])');
+        if(!second)return [edit];
+        return [edit,{...edit,title:second.querySelector('[data-second-title]').value.trim(),list:second.querySelector('[data-second-list]').value}];
       });
       if(!edits.length || edits.some(r=>r.kind==='add'?!r.title:!r.target)){status.textContent='Проверь выбранные дела и названия.';return;}
       save.disabled=true;
@@ -60,6 +73,48 @@ async function openVoiceCapture(){
       catch(e){status.textContent=e.message||'Не удалось сохранить';save.disabled=false;}
     };
   };
+}
+function voiceSelect(label,attribute,options){
+  return `<label class="voice-field">${label}<span class="voice-select"><select ${attribute} aria-label="${label}">${options}</select></span></label>`;
+}
+function bindVoiceSplit(card){
+  const title=card.querySelector('[data-title]'), list=card.querySelector('[data-list]');
+  const second=card.querySelector('[data-second]'), secondTitle=second.querySelector('[data-second-title]');
+  const split=card.querySelector('[data-split]'), merge=card.querySelector('[data-merge]');
+  const choose=card.querySelector('[data-split-choice]'), boundary=choose.querySelector('select');
+  let points=[], joiner='';
+  function refresh(){
+    points=[...title.value.matchAll(/\s+и\s+/giu)].filter(m=>title.value.slice(0,m.index).trim()&&title.value.slice(m.index+m[0].length).trim());
+    split.hidden=!second.hidden||!points.length;
+    choose.hidden=split.hidden||points.length===1;
+    if(choose.hidden)return;
+    boundary.replaceChildren(...points.map((m,i)=>{
+      const left=title.value.slice(0,m.index).slice(-32).trimStart();
+      const right=title.value.slice(m.index+m[0].length).slice(0,32).trimEnd();
+      return new Option(left+' | '+right,String(i));
+    }));
+  }
+  title.addEventListener('input',refresh);
+  split.onclick=()=>{
+    const point=points[boundary.value]||points[0];
+    if(!point)return;
+    joiner=point[0];
+    secondTitle.value=title.value.slice(point.index+joiner.length);
+    title.value=title.value.slice(0,point.index);
+    second.querySelector('[data-second-list]').value=list.value;
+    second.hidden=false;
+    merge.hidden=false;
+    refresh();
+    merge.focus();
+  };
+  merge.onclick=()=>{
+    title.value+=joiner+secondTitle.value;
+    second.hidden=true;
+    merge.hidden=true;
+    refresh();
+    title.focus();
+  };
+  refresh();
 }
 function applyVoicePlan(edits){
   return new Promise((resolve,reject)=>{
