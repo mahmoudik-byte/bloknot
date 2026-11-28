@@ -10,8 +10,13 @@ const C = {
   bg: Color.dynamic(new Color('#eef0f4'), new Color('#15171c')),
   card: Color.dynamic(new Color('#ffffff'), new Color('#22252c')),
   text: Color.dynamic(new Color('#2f3237'), new Color('#eef0f4')),
-  muted: Color.dynamic(new Color('#8a9099'), new Color('#9aa1ab')),
-  red: new Color('#e03131'), blue: new Color('#1c7ed6'), navy: new Color('#3b5bdb'),
+  muted: Color.dynamic(new Color('#576272'), new Color('#aab6c5')),
+  red: Color.dynamic(new Color('#aa2626'), new Color('#ff979b')),
+  blue: Color.dynamic(new Color('#2055a3'), new Color('#a6caff')),
+  navy: Color.dynamic(new Color('#354daf'), new Color('#b5c0ff')),
+  control: Color.dynamic(new Color('#48566b'), new Color('#b7c5d8')),
+  chip: Color.dynamic(new Color('#e1e8f2'), new Color('#2a3647')),
+  selected: Color.dynamic(new Color('#c9dcfa'), new Color('#314e77')),
 };
 const norm = s => String(s || '').toLowerCase().replace(/ё/g, 'е').trim();
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
@@ -115,11 +120,11 @@ const modeKeys = Object.keys(MODES);
 function listUrl(mode) {
   return URL_BASE + '?widget=' + encodeURIComponent(mode);
 }
-function label(stack, text, size, color = C.text, bold = false) {
+function label(stack, text, size, color = C.text, bold = false, lines = 1) {
   const item = stack.addText(text);
   item.font = bold ? Font.boldSystemFont(size) : Font.systemFont(size);
   item.textColor = color;
-  item.lineLimit = 1;
+  item.lineLimit = lines;
   return item;
 }
 function horizontal(stack, spacing = 6) {
@@ -132,49 +137,71 @@ function horizontal(stack, spacing = 6) {
 function link(stack, text, url, color = C.blue) {
   const target = stack.addStack();
   target.url = url;
-  target.setPadding(3, 4, 3, 4);
-  label(target, text, 11, color, true);
+  target.setPadding(2, 4, 2, 4);
+  label(target, text, 13, color, true);
 }
-function addControl(stack, title, id) {
-  stack.addButton(title, { id });
+function pill(stack, title, id, width, active = false, spokenTitle = title) {
+  const target = horizontal(stack, 0);
+  target.size = new Size(width, 24);
+  target.backgroundColor = active ? C.selected : C.chip;
+  target.cornerRadius = 8;
+  target.addSpacer();
+  label(target, title, 12, C.text, true);
+  target.addSpacer();
+  target.setAction(spokenTitle, { id });
 }
-function navigation(widget, state, interactive) {
+function navigation(widget, state, custom) {
   const { mode, menu } = state;
-  const top = horizontal(widget);
-  link(top, 'Блокнот', URL_BASE);
-  top.addSpacer();
-  link(top, 'Диктовка', CAPTURE_URL, C.red);
+  if (!custom || !menu) {
+    const top = horizontal(widget);
+    link(top, 'Блокнот', URL_BASE);
+    top.addSpacer();
+    link(top, 'Диктовка', CAPTURE_URL, C.red);
+  }
   const bar = horizontal(widget);
   link(bar, MODES[mode] + ' ↗', listUrl(mode));
   bar.addSpacer();
-  if (!interactive) {
+  if (!custom) {
     link(bar, 'Режимы', listUrl(mode));
     return;
   }
   const next = modeKeys[(modeKeys.indexOf(mode) + 1) % modeKeys.length];
-  addControl(bar, '›', 'mode:' + next);
-  addControl(bar, menu ? 'Закрыть' : 'Режимы', menu ? 'menu:close' : 'menu:open');
+  if (!menu) pill(bar, '›', 'mode:' + next, 32, false, 'Следующий режим');
+  pill(bar, menu ? 'Закрыть' : 'Режимы', menu ? 'menu:close' : 'menu:open', 76);
 }
 function modeMenu(widget, mode) {
-  for (const modes of [modeKeys.slice(0, 3), modeKeys.slice(3)]) {
+  for (const modes of [modeKeys.slice(0, 2), modeKeys.slice(2, 4), modeKeys.slice(4)]) {
     const line = horizontal(widget);
     for (const key of modes) {
-      addControl(line, (key === mode ? '✓ ' : '') + MODES[key], 'mode:' + key);
+      pill(line, MODES[key], 'mode:' + key, 102, key === mode,
+        key === mode ? MODES[key] + ', выбран' : MODES[key]);
     }
-    if (modes.length === 2) addControl(line, 'Обновить', 'refresh');
+    if (modes.length === 1) pill(line, 'Обновить', 'refresh', 102);
   }
 }
-function row(widget, note, mode, compact, interactive) {
-  const line = horizontal(widget);
-  if (interactive) addControl(line, '✓', 'complete:' + note.id);
-  const details = horizontal(line);
+function row(widget, note, mode, compact, custom, interactive, large) {
+  const title = note.title || note.text || 'Без названия';
+  const line = horizontal(widget, 7);
+  if (custom) {
+    const target = horizontal(line, 0);
+    target.size = new Size(32, large ? 34 : 30);
+    target.addSpacer();
+    const ring = target.addImage(SFSymbol.named('circle').image);
+    ring.imageSize = new Size(17, 17);
+    ring.tintColor = C.control;
+    target.addSpacer();
+    target.setAction('Выполнить: ' + title, { id: 'complete:' + note.id });
+  } else if (interactive) {
+    line.addButton('○', { id: 'complete:' + note.id });
+  }
+  const details = horizontal(line, 6);
   if (!compact) details.url = listUrl(mode) + '&task=' + encodeURIComponent(note.id);
-  label(details, note.title || note.text || 'Без названия', compact ? 12 : 13);
+  label(details, title, compact ? 12 : 13, C.text, false, compact ? 1 : 2);
   details.addSpacer();
-  if (note.remindAt && !compact) {
+  if (note.remindAt && large) {
     const late = note.remindAt < Date.now();
     const when = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short' }).format(note.remindAt);
-    label(details, late ? 'просрочено' : when, 10, late ? C.red : C.muted);
+    label(details, when, 10, late ? C.red : C.muted);
   }
 }
 
@@ -184,18 +211,20 @@ async function buildWidget(token, state, fam, feedback = '') {
   const large = fam !== 'medium' && !compact;
   const widget = new ListWidget();
   widget.backgroundColor = C.bg;
-  widget.setPadding(10, 13, 10, 13);
+  widget.setPadding(9, 12, 9, 12);
   widget.url = compact ? listUrl(mode) : URL_BASE;
   widget.refreshAfterDate = new Date(Date.now() + 10 * 60 * 1000);
 
   const body = widget.addStack();
   body.layoutVertically();
-  const interactive = !compact && Number.parseInt(Device.systemVersion(), 10) >= 17 && typeof body.addButton === 'function';
+  body.spacing = large ? 4 : 3;
+  const supportsActions = !compact && Number.parseInt(Device.systemVersion(), 10) >= 17;
+  const custom = supportsActions && typeof body.setAction === 'function';
+  const interactive = supportsActions && typeof body.addButton === 'function';
   if (compact) label(body, MODES[mode], 17, C.text, true);
-  else navigation(body, state, interactive);
-  body.addSpacer(5);
+  else navigation(body, state, custom);
   if (feedback) label(body, feedback, 10, C.red);
-  if (interactive && menu) {
+  if (custom && menu) {
     modeMenu(body, mode);
     body.addSpacer();
     return widget;
@@ -213,7 +242,7 @@ async function buildWidget(token, state, fam, feedback = '') {
     return widget;
   }
   if (!groups.length) label(body, 'В этом режиме дел нет', 12, C.muted);
-  let remaining = compact ? 3 : large ? 8 : 2;
+  let remaining = compact ? 3 : large ? 6 : 2;
   for (const group of groups) {
     if (!remaining) break;
     if (large) {
@@ -223,7 +252,7 @@ async function buildWidget(token, state, fam, feedback = '') {
     }
     for (const note of group.items) {
       if (!remaining) break;
-      row(body, note, mode, compact, interactive);
+      row(body, note, mode, compact, custom, interactive, large);
       remaining--;
     }
   }
