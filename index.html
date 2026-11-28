@@ -605,6 +605,11 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 .voice-editor .voice-split{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0}
 .voice-editor .voice-split .btn{min-height:44px;width:auto;margin:0;padding:8px 12px}
 .voice-editor [hidden]{display:none}
+.ur-row.completion-marked .ur-box{display:grid;place-items:center;background:var(--accent);color:#fff;border-color:transparent}
+.ur-row.completion-marked .ur-box .ic{width:14px;height:14px}
+.ur-row.completion-marked .ur-t{text-decoration:line-through}
+.completion-leaving{overflow:hidden;pointer-events:none}
+.ci[hidden],.ur-row[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -1072,6 +1077,7 @@ async function seed(){
 /* ---------- отрисовка ---------- */
 let lastView='';
 async function render(){
+  clearCompletionTransitions();
   const view=S.screen+':'+(S.screen==='home'?'':S.listId)+':'+(S.screen==='note'?S.noteId:'');
   if(view!==lastView){
     lastView=view; app.classList.remove('enter','sub'); void app.offsetWidth;
@@ -1117,7 +1123,7 @@ async function renderTaskSummary(){
         const done=check.checked;
         check.disabled=true;
         try{
-          if(!await setSummaryDone(note.id,done) && S.screen==='summary') await renderTaskSummary();
+          if(!await setNoteDone(note.id,done) && S.screen==='summary') await renderTaskSummary();
         }catch{
           check.checked=!done;
           toast('Не удалось изменить статус дела');
@@ -1138,7 +1144,7 @@ async function renderTaskSummary(){
   if(!results.children.length) results.innerHTML='<p class="hint">В списках пока нет дел</p>';
 }
 
-function setSummaryDone(id,done){
+function setNoteDone(id,done){
   return new Promise((resolve,reject)=>{
     const tx=db.transaction('notes','readwrite'), notes=tx.objectStore('notes');
     const read=notes.get(id);
@@ -1147,8 +1153,9 @@ function setSummaryDone(id,done){
       const note=read.result;
       if(!note) return;
       found=true;
-      if(Boolean(note.done)===done) return;
-      note.done=done;
+      const next=done??!note.done;
+      if(Boolean(note.done)===next) return;
+      note.done=next;
       note.updatedAt=Math.max(Date.now(),(note.updatedAt||0)+1);
       notes.put(note);
       changed=true;
@@ -1246,7 +1253,7 @@ function urgentHtml(lists,notes){
   const dela=lists.find(x=>normS(x.name)==='дела');
   if(!groups.length&&!dela) return '';
   const now=Date.now();
-  const row=n=>`<div class="ur-row"><button class="ur-box" onclick="event.stopPropagation();toggleDone('${n.id}')"></button>
+  const row=n=>`<div class="ur-row"><button class="ur-box" aria-label="Отметить выполненным" aria-pressed="false" onclick="event.stopPropagation();toggleDone('${n.id}',this)"></button>
     <div class="ur-t" onclick="jumpToNote('${n.id}')">${n.urgent?`<span class="urg-ic">${ic('zap')}</span>`:''}${esc(n.title||n.text)}</div>
     ${n.remindAt?`<span class="ur-time ${n.remindAt<now?'late':''}">${n.remindAt<now?'просрочено':pad2(new Date(n.remindAt).getHours())+':'+pad2(new Date(n.remindAt).getMinutes())}</span>`:''}</div>`;
   const total=groups.reduce((a,g)=>a+g.items.length,0);
@@ -1511,7 +1518,7 @@ function noteHtml(n,l,qws){
 function checkItemHtml(n,l,qws){
   const color=catColor(l,n.category);
   return `<div class="card ci ${n.done?'done':''} ${n.urgent&&!n.done?'urg':''}" ${color&&!isGrad(color)?`style="--cc:${color}"`:''}>
-    <button class="box ${justDone===n.id?'pop':''}" onclick="event.stopPropagation();toggleDone('${n.id}')">${n.done?ic('check'):''}</button>
+    <button class="box" aria-label="${n.done?'Вернуть в работу':'Отметить выполненным'}" aria-pressed="${Boolean(n.done)}" onclick="event.stopPropagation();toggleDone('${n.id}',this)">${n.done?ic('check'):''}</button>
     <div class="ci-text" onclick="openNote('${n.id}')">${n.urgent&&!n.done?`<span class="urg-ic">${ic('zap')}</span>`:''}${hl(n.title||n.text,qws)}${n.title&&n.text?' <span class="ci-more">'+ic('file')+'</span>':''}</div>
     ${n.category?`<span class="tag" ${tagStyle(color)}>${hl(n.category,qws)}</span>`:''}
     ${n.photos&&n.photos.length?`<button class="chipbtn" onclick="event.stopPropagation();openViewer('${n.id}',0)">${ic('camera')}</button>`:''}
@@ -1633,8 +1640,79 @@ window.addEventListener('popstate',e=>{
 function setCat(c){S.cat=c; render()}
 
 /* ---------- действия с записями ---------- */
-let justDone=null;
-async function toggleDone(id){const n=await dbGet('notes',id); n.done=!n.done; await dbPut('notes',n); justDone=n.done?id:null; await render(); justDone=null}
+const completionTransitions=new Map();
+function clearCompletionTransitions(){
+  for(const transition of completionTransitions.values()) clearTimeout(transition.timer);
+  completionTransitions.clear();
+}
+function showCompletion(control,row,done){
+  row.classList.toggle('done',done);
+  row.classList.toggle('completion-marked',done);
+  row.classList.toggle('urg',!done&&row.dataset.wasUrgent==='true');
+  control.innerHTML=done?ic('check'):'';
+  control.setAttribute('aria-pressed',String(done));
+  control.setAttribute('aria-label',done?'Вернуть в работу':'Отметить выполненным');
+}
+function moveCompletedRow(id,transition){
+  transition.timer=setTimeout(async()=>{
+    const {row}=transition;
+    if(row.isConnected && !matchMedia('(prefers-reduced-motion: reduce)').matches && row.animate){
+      row.classList.add('completion-leaving');
+      const style=getComputedStyle(row);
+      const from={height:row.getBoundingClientRect().height+'px',minHeight:0,opacity:1,
+        marginTop:style.marginTop,marginBottom:style.marginBottom,paddingTop:style.paddingTop,
+        paddingBottom:style.paddingBottom,borderTopWidth:style.borderTopWidth,borderBottomWidth:style.borderBottomWidth};
+      const to={height:'0px',minHeight:0,opacity:0,marginTop:0,marginBottom:0,paddingTop:0,
+        paddingBottom:0,borderTopWidth:0,borderBottomWidth:0};
+      await row.animate([from,to],{duration:260,easing:'ease-in-out',fill:'forwards'}).finished.catch(()=>{});
+    }
+    if(completionTransitions.get(id)!==transition) return;
+    row.hidden=true;
+    completionTransitions.delete(id);
+    if(!completionTransitions.size && row.isConnected) await render();
+  },1200);
+}
+async function toggleDone(id,control){
+  if(!control){
+    try{if(await setNoteDone(id)) await render();}
+    catch{toast('Не удалось изменить статус дела');}
+    return;
+  }
+  const row=control.closest('.ci,.ur-row');
+  if(row.classList.contains('completion-leaving')) return;
+  const done=control.getAttribute('aria-pressed')==='false';
+  const previous=completionTransitions.get(id);
+  if(previous)clearTimeout(previous.timer);
+  const defer=done && (S.screen==='home'||(S.screen==='list'&&!S.ql.trim()));
+  const transition=defer?{row,timer:null}:previous;
+  if(defer)completionTransitions.set(id,transition);
+  control.disabled=true;
+  row.dataset.wasUrgent=row.dataset.wasUrgent||String(row.classList.contains('urg'));
+  showCompletion(control,row,done);
+  try{
+    const found=await setNoteDone(id,done);
+    if(!row.isConnected){
+      if(completionTransitions.get(id)===transition) completionTransitions.delete(id);
+      return;
+    }
+    if(!found){
+      completionTransitions.delete(id);
+      if(!completionTransitions.size)await render();
+    }else if(defer && completionTransitions.get(id)===transition){
+      moveCompletedRow(id,transition);
+    }else if(!defer){
+      completionTransitions.delete(id);
+      if(!completionTransitions.size)await render();
+    }
+  }catch{
+    showCompletion(control,row,!done);
+    if(previous)moveCompletedRow(id,previous);
+    else completionTransitions.delete(id);
+    toast('Не удалось изменить статус дела');
+  }finally{
+    control.disabled=false;
+  }
+}
 // «срочно …», «срочное: …» в начале — отметка «Срочно», слово убираем
 function parseUrgent(t){
   const m=String(t||'').trim().match(/^(срочн(о|ое|ая|ый)?|важно)[\s,.:!—-]*(.*)$/i);
@@ -2317,7 +2395,7 @@ async function syncPhotos(notes){
 function softRender(){
   // не перерисовываем под пальцем: пока что-то печатают или тащат плитку
   const a=document.activeElement;
-  if(suppressClick||(a&&app.contains(a)&&/INPUT|TEXTAREA/.test(a.tagName))) return;
+  if(completionTransitions.size||suppressClick||(a&&app.contains(a)&&/INPUT|TEXTAREA/.test(a.tagName))) return;
   render();
 }
 
