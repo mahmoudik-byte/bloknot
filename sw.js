@@ -1,4 +1,4 @@
-const CACHE = 'bloknot-v40-completion';
+const CACHE = 'bloknot-v41-data-integrity';
 const ASSETS = ['./', './index.html', './voice-capture.js', './widget-modes.js', './manifest.json', './icon-192.png', './icon-512.png'];
 const base = new URL(self.registration.scope);
 const paths = new Set(ASSETS.map(path => new URL(path, base).pathname));

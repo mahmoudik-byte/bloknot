@@ -621,7 +621,7 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 
 <script>
 /* ---------- база ---------- */
-const APP_VER='4.4';
+const APP_VER='4.4.1';
 const DB_NAME='bloknot', DB_VER=1;
 let db;
 function openDB(){return new Promise((res,rej)=>{
@@ -2206,18 +2206,43 @@ async function exportAll(){
   a.click(); URL.revokeObjectURL(a.href);
   closeModal(); toast('Копия сохранена в загрузки');
 }
+function validateBackup(data){
+  if(!data||typeof data!=='object'||Array.isArray(data)||!Array.isArray(data.lists))throw new Error('Invalid backup');
+  if(data.version!==undefined&&data.version!==1)throw new Error('Unsupported backup');
+  const groups={lists:data.lists,notes:data.notes||[],photos:data.photos||[]};
+  for(const [s,rows] of Object.entries(groups)){
+    if(!Array.isArray(rows))throw new Error('Invalid records');
+    const ids=new Set();
+    for(const row of rows){
+      if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.id!=='string'||!row.id||ids.has(row.id))throw new Error('Invalid identity');
+      ids.add(row.id);
+      if(s==='photos'&&typeof row.data!=='string')throw new Error('Invalid photo');
+    }
+  }
+  // Preserve orphan records from an original export; never discard them silently.
+  if(groups.notes.some(n=>typeof n.listId!=='string'))throw new Error('Invalid list reference');
+  return groups;
+}
+function replaceBackup(groups){return new Promise((resolve,reject)=>{
+  const tx=db.transaction(['lists','notes','photos','meta'],'readwrite'),now=Date.now();
+  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Restore aborted'));
+  try{
+    for(const s of ['lists','notes','photos']){
+      const store=tx.objectStore(s);store.clear();
+      for(const row of groups[s])store.put(s==='photos'?row:{...row,updatedAt:now});
+    }
+    tx.objectStore('meta').put({key:'seeded',value:1});
+  }catch(e){tx.abort();reject(e)}
+})}
 async function restoreAll(file){
   if(!file)return;
   try{
-    const data=JSON.parse(await file.text());
-    if(!data.lists)throw 0;
-    await dbClear('lists'); await dbClear('notes'); await dbClear('photos');
-    for(const l of data.lists)await dbPut('lists',l);
-    for(const n of data.notes||[])await dbPut('notes',n);
-    for(const p of data.photos||[])await dbPut('photos',p);
-    await dbPut('meta',{key:'seeded',value:1});
-    closeModal(); S.screen='home'; render(); toast('Данные восстановлены');
-  }catch(e){toast('Файл не похож на копию блокнота')}
+    const groups=validateBackup(JSON.parse(await file.text()));
+    await replaceBackup(groups);
+  }catch(e){toast('Не удалось восстановить копию — данные не изменены');return}
+  try{
+    syncSoon();closeModal();S.screen='home';await render();toast('Данные восстановлены');
+  }catch(e){toast('Данные восстановлены. Обновите страницу для отображения')}
 }
 
 /* ---------- синхронизация с GitHub: закрытый репозиторий (dela), файл data/bloknot.json ---------- */
@@ -2233,7 +2258,20 @@ const b64dec=s=>new TextDecoder().decode(Uint8Array.from(atob(s.replace(/\s/g,''
 
 async function loadSyncCfg(){const m=await dbGet('meta','sync'); syncCfg=m&&m.value&&m.value.token?m.value:null}
 function syncSoon(ms=2500){if(!syncCfg)return; clearTimeout(syncTimer); syncTimer=setTimeout(syncNow,ms)}
-async function addTomb(id){const m=await dbGet('meta','deleted'); const v=m?m.value:[]; v.push({id,at:Date.now()}); await rawPut('meta',{key:'deleted',value:v})}
+// Atomic read/modify/write preserves simultaneous deletes and sync updates.
+function mergeTombs(incoming){return new Promise((resolve,reject)=>{
+  const tx=db.transaction('meta','readwrite'),store=tx.objectStore('meta');
+  const get=store.get('deleted');
+  get.onsuccess=()=>{
+    const map=new Map();
+    for(const t of [...(get.result?.value||[]),...incoming]){
+      if(!(map.get(t.id)>=t.at)) map.set(t.id,t.at);
+    }
+    store.put({key:'deleted',value:[...map].map(([id,at])=>({id,at}))});
+  };
+  tx.oncomplete=()=>resolve();tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Transaction aborted'));
+})}
+async function addTomb(id){await mergeTombs([{id,at:Date.now()}])}
 function syncIcon(){return !syncCfg?ic('cloud'):SY.busy?ic('refresh','spin'):SY.err?ic('alert','sync-err'):ic('cloudok','sync-ok')}
 function syncStatusText(){
   if(!syncCfg) return 'Сейчас выключена';
@@ -2347,27 +2385,35 @@ async function syncOnce(){
   if(await syncPhotos(m.notes)) changed=true;
   return {ok:true, changed};
 }
+// Compare and write in one transaction: no user edit can slip between them.
+function applySyncedRecord(s, old, value, id){return new Promise((resolve,reject)=>{
+  const tx=db.transaction(s==='notes'?['notes','photos']:[s],'readwrite');
+  const store=tx.objectStore(s);let changed=false;
+  const get=store.get(id);
+  get.onsuccess=()=>{
+    const cur=get.result;
+    if(old ? (!cur||stamp(cur)!==stamp(old)||(s==='notes'&&JSON.stringify(cur.links)!==JSON.stringify(old.links))) : !!cur){SY.again=true;return}
+    if(value){store.put(value);changed=true}
+    else{
+      if(s==='notes')for(const pid of old.photos||[])tx.objectStore('photos').delete(pid);
+      store.delete(id);changed=true;
+    }
+  };
+  tx.oncomplete=()=>resolve(changed);tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error||new Error('Transaction aborted'));
+})}
 async function applyLocal(m, snap){
   let changed=false;
   for(const s of ['lists','notes']){
-    const before=new Map(snap[s].map(x=>[x.id,x])), keep=new Set();
-    // если запись поменяли, пока шёл обмен с GitHub, — не трогаем, она уйдёт следующим заходом
-    const touched=async(old,id)=>{const cur=await dbGet(s,id); if(!cur||stamp(cur)!==stamp(old)){SY.again=true; return true} return false};
+    const before=new Map(snap[s].map(x=>[x.id,x])),keep=new Set();
     for(const x of m[s]){
-      keep.add(x.id);
-      const old=before.get(x.id);
-      if(old&&JSON.stringify(old)===JSON.stringify(x)) continue;
-      if(old&&await touched(old,x.id)) continue;
-      await rawPut(s,x); changed=true;
+      keep.add(x.id);const old=before.get(x.id);
+      if(old&&JSON.stringify(old)===JSON.stringify(x))continue;
+      changed=(await applySyncedRecord(s,old,x,x.id))||changed;
     }
-    for(const old of snap[s]) if(!keep.has(old.id)){
-      if(await touched(old,old.id)) continue;
-      if(s==='notes') for(const p of old.photos||[]) await rawDel('photos',p);
-      await rawDel(s,old.id); changed=true;
-    }
+    for(const old of snap[s])if(!keep.has(old.id))
+      changed=(await applySyncedRecord(s,old,null,old.id))||changed;
   }
-  const cur=((await dbGet('meta','deleted'))||{}).value||[], known=new Set(m.deleted.map(t=>t.id));
-  await rawPut('meta',{key:'deleted', value:[...m.deleted,...cur.filter(t=>!known.has(t.id))]});
+  await mergeTombs(m.deleted);
   return changed;
 }
 async function syncPhotos(notes){
@@ -2444,7 +2490,7 @@ async function disableSync(){
     history.replaceState({s:'summary'},'');
     await render();
   }else if(entry.has('widget')) await openWidgetList(entry.get('widget'),true);
-  else await render();
+  else{history.replaceState({s:'home'},'');await render()}
   if(entry.get('capture')==='1') await openVoiceCapture();
   else if(entry.get('task')){
     const task=entry.get('task');
