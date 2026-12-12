@@ -4,6 +4,8 @@
 // Данные — тот же файл, что синхронизирует Блокнот: github.com/mahmoudik-byte/dela → data/bloknot.json.
 // Ключ GitHub хранится только в «Связке ключей» телефона (Keychain), в скрипте его нет.
 // Параметр: все, срочные, несрочные, сегодня или неделя.
+// Экран блокировки (11.12.2026): виджеты «в строку», «прямоугольник» и «круг»; круг — кнопка «записать голосом».
+// Быстрая запись: команда iPhone передаёт текст в скрипт (args.shortcutParameter) или ссылка scriptable:///run/Блокнот?say=1.
 
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const C = {
@@ -117,6 +119,8 @@ const CAPTURE_URL = URL_BASE + '?capture=1';
 const groupColors = { urgent: C.red, urgentWork: C.navy, other: C.muted, otherWork: C.blue };
 const modeKeys = Object.keys(MODES);
 
+const SAY_URL = 'scriptable:///run/' + encodeURIComponent(Script.name()) + '?say=1';
+
 function listUrl(mode) {
   return URL_BASE + '?widget=' + encodeURIComponent(mode);
 }
@@ -205,7 +209,40 @@ function row(widget, note, mode, compact, custom, interactive, large) {
   }
 }
 
+// экран блокировки: iOS сам красит в один цвет, места мало — только счёт и первые дела
+async function accessoryWidget(token, state, fam) {
+  const widget = new ListWidget();
+  widget.refreshAfterDate = new Date(Date.now() + 10 * 60 * 1000);
+  let urgent = [], other = [], error = '';
+  if (token) {
+    try {
+      for (const g of WidgetModes.groups((await load(token)).data, state.mode)) {
+        (g.key.startsWith('urgent') ? urgent : other).push(...g.items);
+      }
+    } catch (e) { error = e.message; }
+  } else error = 'открой скрипт';
+  const text = (s, size, bold = false) => { const t = widget.addText(s); t.font = bold ? Font.boldSystemFont(size) : Font.systemFont(size); t.lineLimit = 1; return t; };
+  if (fam === 'accessoryCircular') {
+    widget.url = SAY_URL;
+    widget.addAccessoryWidgetBackground = true;
+    const plus = text('+', 22, true); plus.centerAlignText();
+    const n = text(error ? '!' : (urgent.length ? '⚡' + urgent.length : String(other.length)), 11); n.centerAlignText();
+    return widget;
+  }
+  widget.url = listUrl(urgent.length ? 'срочные' : state.mode);
+  if (fam === 'accessoryInline') {
+    text(error ? 'Блокнот: ' + error : '⚡' + urgent.length + ' · дел ' + (urgent.length + other.length), 12);
+    return widget;
+  }
+  text(error ? 'Блокнот' : (urgent.length ? '⚡ Срочно ' + urgent.length : 'Дела ' + other.length), 13, true);
+  if (error) text(error, 11);
+  for (const n of [...urgent, ...other].slice(0, 2)) text('• ' + (n.title || n.text || ''), 12);
+  if (!error && !urgent.length && !other.length) text('дел нет', 12);
+  return widget;
+}
+
 async function buildWidget(token, state, fam, feedback = '') {
+  if (String(fam).startsWith('accessory')) return accessoryWidget(token, state, fam);
   const { mode, menu } = state;
   const compact = !['medium', 'large', 'extraLarge', 'extraLargePortrait'].includes(fam);
   const large = fam !== 'medium' && !compact;
@@ -289,6 +326,34 @@ function parseSpeech(raw) {
   return { text: text.charAt(0).toUpperCase() + text.slice(1), urgent, work };
 }
 
+// «в Покупки молоко» или «Покупки: молоко» — в существующий список с таким названием
+function pickList(data, p) {
+  const lists = presentItems(data, data.lists).sort((a, b) => String(b.name).length - String(a.name).length);
+  const t = norm(p.text);
+  for (const l of lists) {
+    const name = norm(l.name);
+    if (!name) continue;
+    for (const pre of ['в ' + name, 'во ' + name, name + ':', name + ',']) {
+      if (t.startsWith(pre) && (t.length === pre.length || /[\s,.:!—-]/.test(t[pre.length]) || pre.endsWith(':') || pre.endsWith(','))) {
+        const rest = p.text.slice(pre.length).replace(/^[\s,.:!—-]+/, '');
+        if (rest) return { list: l, text: rest.charAt(0).toUpperCase() + rest.slice(1) };
+      }
+    }
+  }
+  return { list: findList(data, p.work ? 'Работа' : 'Дела') || findList(data, 'Дела'), text: p.text };
+}
+async function addNote(token, p, message) {
+  let saved = null;
+  await update(token, data => {
+    const { list, text } = pickList(data, p);
+    if (!list) throw new Error('нет списка «Дела»');
+    const now = Date.now();
+    data.notes.push({ id: uid(), listId: list.id, title: text, text: '', category: '', done: false, urgent: p.urgent, photos: [], createdAt: now, updatedAt: now, remindAt: null });
+    saved = { list: list.name, text };
+  }, message);
+  return saved;
+}
+
 async function say(token) {
   while (true) {
     let raw;
@@ -305,14 +370,10 @@ async function say(token) {
     if (ch === 1) p.urgent = true;
     if (ch === 2) p.work = !p.work;
     try {
-      await update(token, data => {
-        const l = findList(data, p.work ? 'Работа' : 'Дела') || findList(data, 'Дела');
-        if (!l) throw new Error('нет списка «Дела»');
-        const now = Date.now();
-        data.notes.push({ id: uid(), listId: l.id, title: p.text, text: '', category: '', done: false, urgent: p.urgent, photos: [], createdAt: now, updatedAt: now, remindAt: null });
-      }, 'Дела: из виджета');
+      const s = await addNote(token, p, 'Дела: из виджета');
+      p.listName = s.list; p.text = s.text;
     } catch (e) { const er = new Alert(); er.title = 'Не записалось'; er.message = e.message; er.addAction('Ок'); await er.present(); return; }
-    const ok = new Alert(); ok.title = 'Записал ✓'; ok.message = (p.work ? 'Работа' : 'Дела') + (p.urgent ? ' · срочно' : '') + '\n' + p.text;
+    const ok = new Alert(); ok.title = 'Записал ✓'; ok.message = p.listName + (p.urgent ? ' · срочно' : '') + '\n' + p.text;
     ok.addAction('Ещё одно'); ok.addCancelAction('Готово');
     if (await ok.present() === -1) return;
   }
@@ -351,10 +412,24 @@ if (config.runsInWidget) {
     }
   }
   Script.setWidget(await buildWidget(token, state, family, feedback));
+} else if (typeof args.shortcutParameter === 'string' || (typeof q.add === 'string' && !config.runsInApp)) {
+  // запуск из команды iPhone («Команды»): без окон, ответ — текстом обратно в команду
+  const raw = typeof args.shortcutParameter === 'string' ? args.shortcutParameter : q.add;
+  let out;
+  try {
+    const token = await getToken(false);
+    if (!token) throw new Error('сначала один раз открой скрипт «' + Script.name() + '» в Scriptable и вставь ключ');
+    const p = parseSpeech(raw);
+    if (!p.text) throw new Error('пустая запись');
+    const s = await addNote(token, p, 'Блокнот: с экрана блокировки');
+    out = 'Записал ✓ ' + s.list + (p.urgent ? ' · срочно' : '') + ': ' + s.text;
+  } catch (e) { out = 'Не записалось: ' + e.message; }
+  Script.setShortcutOutput(out);
 } else {
   const token = await getToken(true);
   if (token) {
     if (q.say) await say(token);
+    else if (q.add) { const s = await addNote(token, parseSpeech(q.add), 'Блокнот: с экрана блокировки'); const a = new Alert(); a.title = 'Записал ✓'; a.message = s.list + '\n' + s.text; a.addAction('Ок'); await a.present(); }
     else if (q.done) await markDone(token, q.done);
     else await (await buildWidget(token, previousState, family)).presentLarge();
   }

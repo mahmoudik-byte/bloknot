@@ -588,6 +588,9 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 .summary-check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
 .summary-task button{flex:1;min-width:0;min-height:44px;padding:8px 8px 8px 0;text-align:left;overflow-wrap:anywhere;color:var(--text)}
 .summary-task:has(input:checked) button{text-decoration:line-through;text-decoration-thickness:1px}
+.summary-task.done{opacity:.6}
+.summary-task .summary-move{flex:none;min-width:36px;min-height:44px;padding:0;text-align:center;color:var(--muted);font-size:18px}
+.summary-task .summary-move:disabled{opacity:.25}
 .voice-editor textarea,.voice-editor select{display:block;box-sizing:border-box;max-width:100%;width:100%;min-width:0;min-height:44px;padding:10px 12px;font:inherit;font-size:16px;line-height:1.35;color:var(--text);-webkit-text-fill-color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:10px}
 .voice-editor textarea{white-space:pre-wrap;overflow-wrap:anywhere;resize:vertical}
 .voice-editor textarea::placeholder{color:var(--muted);-webkit-text-fill-color:var(--muted);opacity:1}
@@ -621,7 +624,7 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 
 <script>
 /* ---------- база ---------- */
-const APP_VER='4.4.1';
+const APP_VER='4.4.2';
 const DB_NAME='bloknot', DB_VER=1;
 let db;
 function openDB(){return new Promise((res,rej)=>{
@@ -1109,7 +1112,8 @@ async function renderTaskSummary(){
     const heading=document.createElement('h2');
     heading.textContent=list.name;
     section.append(heading);
-    for(const note of items.sort((a,b)=>(b.createdAt||0)-(a.createdAt||0))){
+    const open=summaryOrder(items.filter(n=>!n.done)), done=items.filter(n=>n.done).sort((a,b)=>(b.updatedAt||0)-(a.updatedAt||0));
+    for(const note of [...open,...done]){
       const title=note.title||note.text||'Без названия';
       const row=document.createElement('div');
       row.className='summary-task';
@@ -1123,7 +1127,8 @@ async function renderTaskSummary(){
         const done=check.checked;
         check.disabled=true;
         try{
-          if(!await setNoteDone(note.id,done) && S.screen==='summary') await renderTaskSummary();
+          await setNoteDone(note.id,done);
+          if(S.screen==='summary') await rerenderSummaryKeepingScroll();
         }catch{
           check.checked=!done;
           toast('Не удалось изменить статус дела');
@@ -1137,11 +1142,44 @@ async function renderTaskSummary(){
       task.textContent=title;
       task.onclick=()=>jumpToNote(note.id);
       row.append(label,task);
+      if(note.done) row.classList.add('done');
+      else{
+        const at=open.indexOf(note);
+        for(const [dir,sym,name] of [[-1,'↑','выше'],[1,'↓','ниже']]){
+          const move=document.createElement('button');
+          move.type='button'; move.className='summary-move'; move.textContent=sym;
+          move.setAttribute('aria-label','Переместить '+name+': '+title);
+          move.disabled=!open[at+dir];
+          move.onclick=()=>moveSummaryNote(open.map(n=>n.id),at,at+dir);
+          row.append(move);
+        }
+      }
       section.append(row);
     }
     results.append(section);
   }
   if(!results.children.length) results.innerHTML='<p class="hint">В списках пока нет дел</p>';
+}
+
+// Порядок в Сводке (4.4.2): поле order у дела. Без order — новые, они сверху (свежие первыми), дальше по order.
+function summaryOrder(items){
+  return [...items].sort((a,b)=>{
+    const ao=Number.isFinite(a.order), bo=Number.isFinite(b.order);
+    if(ao!==bo) return ao?1:-1;
+    if(ao&&a.order!==b.order) return a.order-b.order;
+    return (b.createdAt||0)-(a.createdAt||0);
+  });
+}
+async function moveSummaryNote(ids,from,to){
+  if(to<0||to>=ids.length) return;
+  const [id]=ids.splice(from,1); ids.splice(to,0,id);
+  for(let i=0;i<ids.length;i++){const n=await dbGet('notes',ids[i]); if(n&&n.order!==i){n.order=i; await dbPut('notes',n)}}
+  if(S.screen==='summary') await rerenderSummaryKeepingScroll();
+}
+async function rerenderSummaryKeepingScroll(){
+  const y=window.scrollY;
+  await renderTaskSummary();
+  window.scrollTo(0,y);
 }
 
 function setNoteDone(id,done){
@@ -1329,7 +1367,7 @@ async function homeBodyHtml(lists){
     </div>
   </div>
   <div class="hint" style="text-align:center;margin-top:14px;color:var(--muted);font-size:12.5px">Задержи палец на плитке и перетащи, чтобы поменять порядок</div>
-  <div class="ver">Блокнот · версия ${APP_VER}</div>`;
+  <div class="ver">Блокнот · версия ${APP_VER} · <a href="help.html" style="color:inherit">инструкция</a></div>`;
 }
 
 /* ---------- перетаскивание списков ---------- */
@@ -2123,6 +2161,7 @@ function mainMenu(){
     <button class="action" onclick="exportAll()">${actIc('save','#2f9e44')}Резервная копия</button>
     <button class="action" onclick="document.getElementById('restore-file').click()">${actIc('history','#e8590c')}Восстановить из копии</button>
     <button class="action" onclick="updateApp()">${actIc('refresh','#099268')}Обновить приложение</button>
+    <button class="action" onclick="location.href='help.html'">${actIc('file','#495057')}Как пользоваться (инструкция)</button>
     <div class="hint" style="text-align:center; padding:10px 0 2px">Версия ${APP_VER}</div>
     <input type="file" id="restore-file" accept=".json" hidden onchange="restoreAll(this.files[0])">`);
 }
