@@ -19,7 +19,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.6';
+const VERSION = '2.7';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -797,6 +797,15 @@ async function showApp(token, param, taskId) {
   }
 }
 
+// ключ синхронизации — только в буфер обмена телефона, по нажатию владельца; на экран и в ссылки не выводится
+async function keyForSafari(token) {
+  const a = new Alert(); a.title = 'Ключ для Safari';
+  a.message = 'Ключ скопируется в буфер обмена. Дальше: Safari откроет Блокнот → нажми ☁️ → долгое нажатие в поле ключа → «Вставить» → «Включить». Потом скопируй любое слово, чтобы ключ не остался в буфере.';
+  a.addAction('Скопировать и открыть Safari'); a.addCancelAction('Отмена');
+  if (await a.present() !== 0) return;
+  Pasteboard.copy(token); Safari.open(APP);
+}
+
 async function sure(title, message, yes) {
   const a = new Alert(); a.title = title; a.message = message; a.addCancelAction('Отмена'); a.addDestructiveAction(yes);
   return (await a.present()) === 0;
@@ -992,6 +1001,7 @@ if (config.runsInWidget) {
         ['Записать голосом', () => sayInApp(token, '')],
         ['Простой список', () => showList(token, 'все', '')],
         ['Полный Блокнот (Safari)', () => Safari.open(APP)],
+        ['Ключ для Блокнота в Safari', () => keyForSafari(token)],
         ['Обновить скрипт', () => selfUpdate()],
       ];
       for (const [label] of items) m.addAction(label);
