@@ -1,6 +1,7 @@
-// Блокнот · виджет для Scriptable (iPhone), версия 2.1 · 12.12.2026
+// Блокнот · виджет для Scriptable (iPhone), версия 2.2 · 13.12.2026
 // Оформление как в Блокноте: Цветные плитки, Наклейки, Дудл, Стекло; светлая/тёмная (меню скрипта → «Оформление»).
-// Нажатия открывают сам скрипт в Scriptable: список с галочками, «⋯» — срочно/изменить/удалить.
+// Нажатия открывают сам скрипт в Scriptable: страница в стиле Блокнота — разделы, галочки, «Новое дело…»,
+// правка текста, срок, срочно, удаление с подтверждением.
 // Данные — тот же файл, что синхронизирует Блокнот: github.com/mahmoudik-byte/dela → data/bloknot.json.
 // Ключ GitHub — только в «Связке ключей» телефона (Keychain), в скрипте его нет.
 //
@@ -15,7 +16,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.1';
+const VERSION = '2.2';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -204,7 +205,7 @@ function view(data, param) {
 // плашки списков-задач для большого виджета: значок, название, сколько открыто
 function chipsFor(lists, open) {
   return lists.filter(l => l.type === 'check').map(l => ({ list: l, count: open.filter(n => n.listId === l.id).length }))
-    .sort((a, b) => Number(b.count > 0) - Number(a.count > 0)).slice(0, 3);
+    .sort((a, b) => Number(b.count > 0) - Number(a.count > 0)).slice(0, 6);
 }
 
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
@@ -265,55 +266,85 @@ function plural(n) {
   return a === 1 && b !== 11 ? 'дело' : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? 'дела' : 'дел';
 }
 
-function chips(w, list) {
-  const st = w.addStack();
-  st.spacing = 6;
-  for (const { list: l, count } of list) {
-    const c = st.addStack();
-    c.centerAlignContent();
-    c.backgroundColor = C.chip; c.cornerRadius = 10; c.setPadding(5, 6, 5, 8);
-    c.url = openUrl(l.name);
-    badge(c, l.glyph, l.tint, 16);
-    c.addSpacer(5);
-    txt(c, l.name, Font.semiboldSystemFont(11.5), C.text);
-    c.addSpacer(4);
-    txt(c, String(count), Font.boldSystemFont(11.5), count ? (C.theme === 'solid' ? C.text : new Color(PALETTE[l.tint] || PALETTE.blue)) : C.faint);
+function chips(w, list, perRow) {
+  for (let i = 0; i < list.length; i += perRow) {
+    if (i) w.addSpacer(6);
+    const st = w.addStack();
+    st.spacing = 6;
+    for (const { list: l, count } of list.slice(i, i + perRow)) {
+      const c = st.addStack();
+      c.centerAlignContent();
+      c.backgroundColor = C.chip; c.cornerRadius = 11; c.setPadding(6, 7, 6, 9);
+      c.url = openUrl(l.name);
+      badge(c, l.glyph, l.tint, 18);
+      c.addSpacer(5);
+      const n = txt(c, l.name, Font.semiboldSystemFont(12.5), C.text); n.minimumScaleFactor = 0.7;
+      c.addSpacer(4);
+      txt(c, String(count), Font.boldSystemFont(12.5), count ? (C.theme === 'solid' ? C.text : new Color(PALETTE[l.tint] || PALETTE.blue)) : C.faint);
+    }
+    st.addSpacer();
   }
-  st.addSpacer();
 }
 
-function row(w, item, v, family) {
+// roomy — дел мало, места много: крупнее, в две строки, под названием — список и срок
+function row(w, item, v, family, roomy) {
   const { note, list } = item;
-  const today = dayStart(), late = note.remindAt && note.remindAt < Date.now();
+  const late = note.remindAt && note.remindAt < Date.now();
   const r = w.addStack();
   r.centerAlignContent();
   r.url = RUN + '?task=' + encodeURIComponent(note.id) + '&open=' + encodeURIComponent(v.key);
+  const title = note.title || note.text || 'Без названия';
   if (family === 'small') {
     const dot = r.addStack(); dot.size = new Size(6, 6); dot.cornerRadius = 3;
     dot.backgroundColor = note.urgent || late ? C.red : (C.theme === 'solid' ? C.text : new Color(PALETTE[list.tint] || PALETTE.blue));
     r.addSpacer(6);
-    txt(r, note.title || note.text || 'Без названия', Font.mediumSystemFont(12.5), C.text);
+    txt(r, title, Font.mediumSystemFont(12.5), C.text);
     r.addSpacer();
     return;
   }
-  if (v.mixed || v.timeline) badge(r, list.glyph, list.tint, 17);
+  const label = when(note.remindAt, true);
+  if (roomy) {
+    badge(r, list.glyph, list.tint, 26);
+    r.addSpacer(10);
+    const col = r.addStack(); col.layoutVertically();
+    txt(col, (note.urgent ? '⚡ ' : '') + title, Font.semiboldSystemFont(16), C.text, 2);
+    col.addSpacer(2);
+    const sub = col.addStack(); sub.centerAlignContent();
+    if (label) { txt(sub, label, Font.semiboldSystemFont(12.5), late ? C.red : C.date); sub.addSpacer(6); }
+    txt(sub, list.name, Font.mediumSystemFont(12.5), C.muted);
+    r.addSpacer();
+    return;
+  }
+  if (v.mixed || v.timeline) badge(r, list.glyph, list.tint, 18);
   else {
     const dot = r.addStack(); dot.size = new Size(8, 8); dot.cornerRadius = 4;
     dot.borderWidth = 1.5; dot.borderColor = C.theme === 'solid' ? C.text : new Color(PALETTE[list.tint] || PALETTE.blue);
   }
   r.addSpacer(8);
   // срок — слева от названия: короткий, не обрезается; обрезается длинное название
-  const label = when(note.remindAt, true);
-  if (label) { txt(r, label, Font.semiboldSystemFont(11.5), late ? C.red : C.date); r.addSpacer(5); }
-  if (note.urgent) { txt(r, '⚡', Font.systemFont(11), C.red); r.addSpacer(2); }
-  txt(r, note.title || note.text || 'Без названия', Font.mediumSystemFont(13.5), C.text);
+  if (label) { txt(r, label, Font.semiboldSystemFont(12), late ? C.red : C.date); r.addSpacer(5); }
+  if (note.urgent) { txt(r, '⚡', Font.systemFont(11.5), C.red); r.addSpacer(2); }
+  txt(r, title, Font.mediumSystemFont(14), C.text);
   r.addSpacer();
+}
+
+// нижние кнопки большого виджета: записать (команда «В Блокнот») и открыть все дела
+function actions(w) {
+  const st = w.addStack(); st.spacing = 8;
+  const btn = (label, sym, url) => {
+    const b = st.addStack(); b.centerAlignContent(); b.backgroundColor = C.chip; b.cornerRadius = 12; b.setPadding(9, 10, 9, 10); b.url = url;
+    b.addSpacer();
+    const s = SFSymbol.named(sym); s.applyFont(Font.semiboldSystemFont(14)); const im = b.addImage(s.image); im.tintColor = C.text; im.imageSize = new Size(16, 16);
+    b.addSpacer(6); txt(b, label, Font.semiboldSystemFont(13.5), C.text); b.addSpacer();
+  };
+  btn('Записать', 'mic.fill', 'shortcuts://run-shortcut?name=' + encodeURIComponent(CAPTURE_SHORTCUT));
+  btn('Все дела', 'list.bullet', openUrl('все'));
 }
 
 async function bigWidget(token, param, family) {
   const w = new ListWidget();
   look('blue'); paint(w);
-  w.setPadding(12, 14, 10, 14);
+  w.setPadding(12, 14, 12, 14);
   w.refreshAfterDate = new Date(Date.now() + 10 * 60 * 1000);
   let data = null, stale = false, err = '';
   if (token) {
@@ -330,24 +361,33 @@ async function bigWidget(token, param, family) {
   const v = view(data, param);
   look(v.tint); paint(w);
   v.url = openUrl(v.key); w.url = v.url;
+  // small/medium — как раньше; large и всё крупнее (в том числе высокие виджеты новых iOS) — с плашками и кнопками
+  const big = family !== 'small' && family !== 'medium';
+  const tall = big && family !== 'large';
   header(w, v, family, stale);
-  let max = family === 'small' ? 4 : family === 'medium' ? 4 : 11;
-  w.addSpacer(family === 'small' ? 7 : 9);
-  if (family === 'large' && v.chips && v.chips.length) { chips(w, v.chips); w.addSpacer(10); max -= 2; }
-  const gap = family === 'small' ? 4 : family === 'large' ? 6.5 : 5;
-  if (!v.items.length && !(v.rest && v.rest.length)) txt(w, v.timeline ? 'Дел нет' : 'Всё сделано ✓', Font.mediumSystemFont(13), C.muted);
-  if (!v.items.length && v.timeline && v.rest && v.rest.length) { txt(w, 'Дел со сроком нет', Font.mediumSystemFont(12), C.muted); w.addSpacer(gap); max--; }
+  let cap = family === 'small' || family === 'medium' ? 4 : tall ? 15 : 9;
+  w.addSpacer(family === 'small' ? 7 : 10);
+  if (big && v.chips && v.chips.length) {
+    const cs = v.chips.slice(0, tall ? 6 : 3);
+    chips(w, cs, 3); w.addSpacer(12); cap -= cs.length > 3 ? 3 : 2;
+  }
+  const all = v.items.length + (v.timeline && v.rest ? v.rest.length : 0);
+  // крупные строки помещаются: в large — до 4, в высоком — до 8 (при плашках в два ряда — на одну меньше)
+  const roomy = big && all > 0 && all <= (tall ? 8 : 4) - (v.chips && v.chips.length > 3 ? 1 : 0);
+  const gap = family === 'small' ? 4 : roomy ? 12 : big ? 7 : 5;
+  if (!all) txt(w, v.timeline ? 'Дел нет' : 'Всё сделано ✓', Font.mediumSystemFont(14), C.muted);
+  if (!v.items.length && v.timeline && v.rest && v.rest.length) { txt(w, 'Дел со сроком нет', Font.mediumSystemFont(12), C.muted); w.addSpacer(gap); cap--; }
   let shown = 0;
-  for (const item of v.items.slice(0, max)) { row(w, item, v, family); w.addSpacer(gap); shown++; }
-  if (v.timeline && v.rest && v.rest.length && shown < max - 1) {
+  for (const item of v.items.slice(0, cap)) { row(w, item, v, family, roomy); w.addSpacer(gap); shown++; }
+  if (v.timeline && v.rest && v.rest.length && shown < cap - 1) {
     w.addSpacer(2);
-    txt(w, 'БЕЗ СРОКА', Font.semiboldSystemFont(9.5), C.faint);
+    txt(w, 'БЕЗ СРОКА', Font.semiboldSystemFont(10), C.faint);
     w.addSpacer(gap);
-    for (const item of v.rest.slice(0, max - shown - 1)) { row(w, item, v, family); w.addSpacer(gap); shown++; }
+    for (const item of v.rest.slice(0, cap - shown - 1)) { row(w, item, v, family, roomy); w.addSpacer(gap); shown++; }
   }
   w.addSpacer();
-  const all = v.items.length + (v.timeline && v.rest ? v.rest.length : 0);
-  if (all > shown) txt(w, 'ещё ' + (all - shown) + ' →', Font.semiboldSystemFont(10.5), C.muted);
+  if (all > shown) { txt(w, 'ещё ' + (all - shown) + ' →', Font.semiboldSystemFont(11), C.muted); w.addSpacer(8); }
+  if (big) actions(w);
   return w;
 }
 
@@ -444,111 +484,275 @@ async function sayInApp(token, forced) {
   }
 }
 
-// ---------- окно в Scriptable: список с галочками ----------
+// ---------- окно в Scriptable: страница в стиле Блокнота ----------
+// Страница рисует и меняет всё сама (сразу), а скрипт по очереди сохраняет правки в GitHub.
+// Ключ на страницу не передаётся: она только присылает действия, сохраняет скрипт.
 async function tell(title, message) { const a = new Alert(); a.title = title; a.message = message || ''; a.addAction('Ок'); await a.present(); }
-async function sure(title, message, yes) {
-  const a = new Alert(); a.title = title; a.message = message; a.addCancelAction('Отмена'); a.addDestructiveAction(yes);
-  return (await a.present()) === 0;
-}
 function doneFor(data, v) {
   const lists = alive(data, data.lists), byId = new Map(lists.map(l => [l.id, l]));
   const one = v.listName && lists.find(l => l.name === v.listName);
   return alive(data, data.notes).filter(n => n.done && byId.has(n.listId) && (one ? n.listId === one.id : byId.get(n.listId).type === 'check'))
     .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 8).map(note => ({ note, list: byId.get(note.listId) }));
 }
-async function showApp(token, param, taskId) {
-  let data = (await load(token)).data, key = param || 'все', queue = Promise.resolve();
-  const table = new UITable();
-  table.showSeparators = true;
-  // правка: сразу на экране, потом в GitHub по очереди; не сохранилось — вернуть как было
-  const change = (local, remote, message) => {
-    const backup = JSON.stringify(data);
-    local(data); draw();
-    queue = queue.then(() => update(token, remote, message)).catch(async e => {
-      data = JSON.parse(backup); draw(); await tell('Не сохранилось', e.message);
-    });
-  };
-  const find = (d, id) => d.notes.find(x => x.id === id);
-  const setDone = (id, done) => {
-    const f = d => { const x = find(d, id); if (!x) return false; x.done = done; x.updatedAt = Date.now(); };
-    change(f, f, done ? 'Блокнот: выполнено из виджета' : 'Блокнот: снова в деле');
-  };
-  async function menu(note) {
-    const a = new Alert();
-    a.title = note.title || note.text || 'Дело';
-    a.addAction(note.done ? '↩︎ Не выполнено' : '✓ Выполнено');
-    a.addAction(note.urgent ? 'Снять «Срочно»' : '⚡ Срочно');
-    a.addAction('✎ Изменить текст');
-    a.addDestructiveAction('Удалить');
-    a.addCancelAction('Отмена');
-    const ch = await a.presentSheet();
-    if (ch === 0) setDone(note.id, !note.done);
-    if (ch === 1) { const val = !note.urgent; const f = d => { const x = find(d, note.id); if (!x) return false; x.urgent = val; x.updatedAt = Date.now(); }; change(f, f, 'Блокнот: срочность из виджета'); }
-    if (ch === 2) {
-      const e = new Alert(); e.title = 'Изменить'; e.addTextField('Текст', note.title || note.text || ''); e.addAction('Сохранить'); e.addCancelAction('Отмена');
-      if (await e.present() === 0) {
-        const t = e.textFieldValue(0).trim();
-        if (t) { const f = d => { const x = find(d, note.id); if (!x) return false; if (x.title) x.title = t; else x.text = t; x.updatedAt = Date.now(); }; change(f, f, 'Блокнот: правка из виджета'); }
-      }
-    }
-    if (ch === 3 && await sure('Удалить это дело?', (note.title || note.text || '') + '\n\nОтменить будет нельзя.', 'Да, удалить')) {
-      const f = d => { d.notes = d.notes.filter(x => x.id !== note.id); (d.deleted = d.deleted || []).push({ id: note.id, at: Date.now() }); };
-      change(f, f, 'Блокнот: удалено из виджета');
-    }
-  }
-  async function pickView() {
-    const lists = alive(data, data.lists).filter(l => l.type === 'check').sort((a, b) => (a.order || 0) - (b.order || 0));
-    const keys = ['все', 'сводка', 'сегодня', 'срочные', ...lists.map(l => l.name)];
-    const a = new Alert(); a.title = 'Что показать';
-    for (const k of ['Все дела', 'Сводка по датам', 'Сегодня', 'Срочное', ...lists.map(l => l.name)]) a.addAction(k);
-    a.addCancelAction('Отмена');
-    const ch = await a.presentSheet();
-    if (ch >= 0) { key = keys[ch]; draw(); }
-  }
-  function itemRow(item, done) {
-    const { note, list } = item;
-    const r = new UITableRow(); r.height = 56; r.dismissOnSelect = false;
-    const b = r.addButton(done ? '✅' : '⚪️'); b.widthWeight = 12; b.centerAligned(); b.onTap = () => setDone(note.id, !done);
-    const late = !done && note.remindAt && note.remindAt < Date.now();
-    const sub = [when(note.remindAt), list.name].filter(Boolean).join(' · ');
-    const t = r.addText((note.urgent && !done ? '⚡ ' : '') + (note.title || note.text || 'Без названия'), sub);
-    t.widthWeight = 76; t.titleFont = Font.mediumSystemFont(16); t.subtitleFont = Font.systemFont(12);
-    t.titleColor = done ? Color.gray() : Color.dynamic(new Color('#24272c'), new Color('#eef0f4'));
-    t.subtitleColor = late ? new Color('#d93636') : Color.gray();
-    const m = r.addButton('⋯'); m.widthWeight = 12; m.centerAligned(); m.onTap = () => menu(note);
-    r.onSelect = () => menu(note);
-    table.addRow(r);
-  }
-  function draw() {
-    table.removeAllRows();
-    const v = view(data, key);
-    const [c0, c1] = PAL[v.tint] || PAL.blue;
-    const h = new UITableRow(); h.isHeader = true; h.height = 74; h.backgroundColor = new Color(readLook().theme === 'solid' ? c1 : mix(c0, '#ffffff', 0.55));
-    const ht = h.addText(v.title, [v.urgent ? '⚡ ' + v.urgent + ' срочно' : '', v.total + ' ' + plural(v.total)].filter(Boolean).join(' · '));
-    ht.titleFont = Font.boldRoundedSystemFont(24); ht.subtitleFont = Font.mediumSystemFont(13);
-    const onHead = readLook().theme === 'solid' ? Color.white() : new Color('#1f2a37');
-    ht.titleColor = onHead; ht.subtitleColor = onHead;
-    table.addRow(h);
-    const bar = new UITableRow(); bar.height = 50;
-    const say = bar.addButton('🎤 Записать'); say.onTap = async () => { await sayInApp(token, v.listName || ''); data = (await load(token)).data; draw(); };
-    const views = bar.addButton('☰ Вид'); views.onTap = pickView;
-    const re = bar.addButton('↻ Обновить'); re.onTap = async () => { try { data = (await load(token)).data; draw(); } catch (e) { await tell('Нет связи', e.message); } };
-    table.addRow(bar);
-    const open = [...v.items, ...(v.rest || [])];
-    if (!open.length) { const e = new UITableRow(); e.addText('Всё сделано ✓').titleColor = Color.gray(); table.addRow(e); }
-    for (const item of open) itemRow(item, false);
-    const done = doneFor(data, v);
-    if (done.length) {
-      const dh = new UITableRow(); dh.height = 36; const dt = dh.addText('СДЕЛАНО'); dt.titleFont = Font.semiboldSystemFont(12); dt.titleColor = Color.gray(); table.addRow(dh);
-      for (const item of done) itemRow(item, true);
-    }
-    table.reload();
-  }
-  draw();
-  if (taskId) { const n = find(data, taskId); if (n) await menu(n); }
-  await table.present(true);
-  await queue;
+// для страницы: только живые списки и дела, без фото
+function slim(data) {
+  const lists = alive(data, data.lists).map(({ id, name, type, glyph, tint, order }) => ({ id, name, type, glyph, tint, order }));
+  const notes = alive(data, data.notes).map(({ id, listId, title, text, done, urgent, remindAt, order, createdAt, updatedAt }) =>
+    ({ id, listId, title, text, done, urgent, remindAt, order, createdAt, updatedAt }));
+  return { lists, notes, deleted: [] };
 }
+const EMOJI = { heart: '❤️', medkit: '🩺', cross: '✚', crosscircle: '✚', shield: '🛡️', pill: '💊', syringe: '💉', thermo: '🌡️',
+  checklist: '✓', checkcircle: '✓', note: '📝', briefcase: '💼', plane: '✈️', luggage: '🧳', globe: '🌍', pin: '📍', car: '🚗',
+  bag: '👜', cart: '🛒', basket: '🧺', card: '💳', wallet: '👛', money: '💵', people: '👥', teddy: '🧸', robot: '🤖', sparkles: '✨',
+  bulb: '💡', moon: '🌙', bed: '🛏️', apps: '▦', phone: '📱', laptop: '💻', quote: '❝', music: '🎵', noentry: '⛔', calendar: '📅',
+  bell: '🔔', gift: '🎁', cake: '🎂', house: '🏠', book: '📖', cap: '🎓', star: '⭐', plant: '🌿', flower: '🌸', coffee: '☕',
+  utensils: '🍴', paw: '🐾', dumbbell: '🏋️', trophy: '🏆', camera: '📷', film: '🎬', gamepad: '🎮', gem: '💎', shirt: '👕',
+  sun: '☀️', flame: '🔥', rocket: '🚀', key: '🔑', lock: '🔒', folder: '📁' };
+
+function appHtml(data, key, taskId) {
+  const shared = [`const APP=${JSON.stringify(APP)};`, `const DAY=${DAY};`, `const WD=${JSON.stringify(WD)};`,
+    `const dayStart=${dayStart.toString()};`, `const norm=${norm.toString()};`,
+    alive, summaryOrder, hot, view, chipsFor, when, plural, doneFor].map(x => typeof x === 'function' ? x.toString() : x).join('\n');
+  const boot = JSON.stringify({ data: slim(data), key, taskId, look: readLook(), pal: PAL, emoji: EMOJI }).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<style>
+:root{--bg:#f2f3f7;--card:#fff;--text:#24272c;--muted:#7a818c;--line:rgba(0,0,0,.07);--field:#e9ebf0;--red:#d93636;--c0:#4dabf7;--c1:#1690c9;color-scheme:light dark}
+@media (prefers-color-scheme:dark){:root:not(.light){--bg:#0e1014;--card:#1a1d24;--text:#eef0f4;--muted:#8b93a1;--line:rgba(255,255,255,.07);--field:#262a33;--red:#ff7b7b}}
+:root.dark{--bg:#0e1014;--card:#1a1d24;--text:#eef0f4;--muted:#8b93a1;--line:rgba(255,255,255,.07);--field:#262a33;--red:#ff7b7b}
+:root.doodle{--bg:#fbf8ef;--card:#fffdf7}
+@media (prefers-color-scheme:dark){:root.doodle:not(.light){--bg:#141a26;--card:#1d2533}}
+:root.dark.doodle{--bg:#141a26;--card:#1d2533}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.3 -apple-system,system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+header{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 14px) 18px 14px;color:#fff;
+  background:linear-gradient(135deg,var(--c0),var(--c1));border-radius:0 0 26px 26px;box-shadow:0 6px 24px rgba(0,0,0,.18);transition:background .3s}
+:root.sticker header,:root.glass header{color:#1f2a37;background:linear-gradient(135deg,color-mix(in srgb,var(--c0) 45%,#fff),color-mix(in srgb,var(--c0) 20%,#fff))}
+.top{display:flex;align-items:center;gap:12px}
+.hb{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:rgba(255,255,255,.25)}
+.ht{flex:1;min-width:0}.ht h1{margin:0;font:800 26px/1.1 ui-rounded,-apple-system,sans-serif;letter-spacing:-.3px}
+.ht p{margin:3px 0 0;font-size:13.5px;opacity:.85}
+.ibtn{border:0;background:rgba(255,255,255,.22);color:inherit;width:40px;height:40px;border-radius:50%;font-size:19px}
+.ibtn.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+.chips{display:flex;gap:8px;overflow-x:auto;margin:14px -18px 0;padding:0 18px 2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;display:flex;align-items:center;gap:6px;border:0;border-radius:14px;padding:8px 12px 8px 8px;font:600 14px -apple-system,sans-serif;
+  background:rgba(255,255,255,.2);color:inherit;transition:transform .15s,background .2s}
+.chip:active{transform:scale(.95)}.chip.on{background:#fff;color:#24272c}
+.chip i{font-style:normal;width:24px;height:24px;border-radius:8px;display:grid;place-items:center;font-size:13px;background:var(--cc);color:#fff}
+.chip b{font-weight:700;opacity:.7}
+main{padding:14px 14px calc(env(safe-area-inset-bottom) + 96px)}
+.sec{margin:18px 6px 8px;font:700 12px -apple-system,sans-serif;letter-spacing:.6px;color:var(--muted);text-transform:uppercase;display:flex;justify-content:space-between}
+.item{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:18px;padding:13px 10px 13px 14px;margin-bottom:9px;
+  box-shadow:0 1px 3px rgba(0,0,0,.06);animation:in .28s cubic-bezier(.22,.8,.3,1) both;transition:opacity .3s,transform .3s}
+@keyframes in{from{opacity:0;transform:translateY(8px)}}
+.item.urgent{box-shadow:inset 4px 0 0 var(--red),0 1px 3px rgba(0,0,0,.06)}
+.chk{flex:none;width:28px;height:28px;border-radius:50%;border:2.5px solid var(--cc);background:transparent;display:grid;place-items:center;color:#fff;font-size:15px;padding:0}
+.done .chk{background:var(--cc)}.done .chk::after{content:'✓';font-weight:800}
+.pop .chk{animation:pop .35s}@keyframes pop{50%{transform:scale(1.25)}}
+.done .t{color:var(--muted);text-decoration:line-through}
+.body{flex:1;min-width:0}.t{font-weight:600;font-size:16.5px;word-wrap:break-word}
+.s{margin-top:4px;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.s .d{color:var(--c1);font-weight:600}.s .late{color:var(--red)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--cc)}
+.more{flex:none;border:0;background:none;color:var(--muted);font-size:22px;width:34px;height:34px;border-radius:50%}
+.empty{text-align:center;color:var(--muted);padding:40px 0;font-size:17px}
+.leaving{opacity:0;transform:scale(.96)}
+footer{position:fixed;left:0;right:0;bottom:0;z-index:6;padding:10px 12px calc(env(safe-area-inset-bottom) + 10px);background:color-mix(in srgb,var(--bg) 88%,transparent);
+  -webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);border-top:1px solid var(--line)}
+.compose{display:flex;gap:8px;align-items:center;background:var(--card);border-radius:22px;padding:5px 5px 5px 6px;box-shadow:0 2px 10px rgba(0,0,0,.08)}
+.compose select{flex:none;max-width:38%;border:0;border-radius:16px;padding:9px 10px;font:600 14px -apple-system,sans-serif;background:var(--field);color:var(--text);-webkit-appearance:none}
+.compose input{flex:1;min-width:0;border:0;background:none;color:var(--text);font:16px -apple-system,sans-serif;padding:8px 4px;outline:none;-webkit-user-select:text;user-select:text}
+.send{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:var(--c1);color:#fff;font-size:20px;font-weight:700;transition:transform .15s,opacity .2s}
+.send:disabled{opacity:.35}.send:active{transform:scale(.9)}
+.urg{flex:none;border:0;background:none;font-size:19px;opacity:.35;padding:0 2px}.urg.on{opacity:1}
+#ov{position:fixed;inset:0;z-index:10;background:rgba(0,0,0,.4);display:none;align-items:flex-end;animation:fade .2s}
+#ov.show{display:flex}#ov.center{align-items:center;justify-content:center}@keyframes fade{from{opacity:0}}
+.sheet{width:100%;background:var(--card);border-radius:24px 24px 0 0;padding:10px 18px calc(env(safe-area-inset-bottom) + 18px);animation:up .3s cubic-bezier(.22,.8,.3,1)}
+@keyframes up{from{transform:translateY(100%)}}
+.sheet::before{content:'';display:block;width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 14px}
+.sheet textarea{width:100%;min-height:84px;border:0;border-radius:14px;background:var(--field);color:var(--text);font:17px/1.35 -apple-system,sans-serif;padding:12px;resize:none;outline:none;-webkit-user-select:text;user-select:text}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+.pill{border:0;border-radius:14px;padding:11px 14px;font:600 15px -apple-system,sans-serif;background:var(--field);color:var(--text)}
+.pill.on{background:var(--red);color:#fff}.pill.del{color:var(--red)}.pill.main{background:var(--c1);color:#fff;flex:1}
+.pill input{border:0;background:none;color:inherit;font:inherit}
+.three{display:grid;grid-template-columns:1fr 1.25fr 1fr}.three .pill{padding:11px 6px;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.date{position:relative}.date input{position:absolute;inset:0;width:100%;height:100%;opacity:0}
+.clr{border:0;background:none;color:var(--muted);font-size:14px;padding:6px 2px 0}
+.dlg{width:min(320px,86vw);background:var(--card);border-radius:22px;padding:22px 18px 16px;text-align:center;animation:dlg .22s cubic-bezier(.22,.8,.3,1)}
+@keyframes dlg{from{opacity:0;transform:scale(.92)}}
+.dlg h3{margin:0 0 6px;font-size:18px}.dlg p{margin:0 0 16px;color:var(--muted);font-size:14.5px}
+.dlg .row{flex-wrap:nowrap}.dlg .pill{flex:1}.dlg .pill.danger{background:var(--red);color:#fff}.dlg .pill:disabled{opacity:.4}
+#toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 10px);transform:translate(-50%,-80px);z-index:20;background:#2b2f38;color:#fff;
+  padding:10px 16px;border-radius:14px;font-size:14px;transition:transform .3s;max-width:90vw}
+#toast.show{transform:translate(-50%,0)}
+</style></head><body>
+<header><div class="top"><div class="hb" id="hb"></div><div class="ht"><h1 id="title"></h1><p id="sub"></p></div>
+<button class="ibtn" id="refresh" aria-label="Обновить">↻</button></div><div class="chips" id="chips"></div></header>
+<main id="main"></main>
+<footer><div class="compose"><select id="target"></select><input id="new" placeholder="Новое дело…" enterkeyhint="send" autocomplete="off">
+<button class="urg" id="urg" aria-label="Срочно">⚡</button><button class="send" id="send" disabled>↑</button></div></footer>
+<div id="ov"></div><div id="toast"></div>
+<script>
+${shared}
+const B=${boot};
+let data=B.data,key=B.key||'все',inflight=0,out=[],pending=null,showDone=false,urgNew=false;
+const $=id=>document.getElementById(id);
+const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const pal=t=>B.pal[t]||B.pal.blue, ico=g=>B.emoji[g]||'•';
+const root=document.documentElement;
+if(B.look.mode!=='auto')root.classList.add(B.look.mode);root.classList.add(B.look.theme);
+// мост со Scriptable: скрипт ждёт действие (waitAction), выполняет, отвечает ack(...)
+function waitAction(cb){if(out.length)cb(JSON.stringify(out.shift()));else pending=cb;}
+function send(a){inflight++;sync();if(pending){const cb=pending;pending=null;cb(JSON.stringify(a));}else out.push(a);}
+function ack(r){inflight=Math.max(0,inflight-1);if(r.error){toast('Не сохранилось: '+r.error);data=r.data||data;render();}
+  else if(!inflight&&r.data){data=r.data;render();}sync();}
+function sync(){$('refresh').classList.toggle('spin',inflight>0);}
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
+const find=id=>data.notes.find(n=>n.id===id);
+function touch(id,f){const n=find(id);if(n){f(n);n.updatedAt=Date.now();}}
+function lists(){return data.lists.slice().sort((a,b)=>(a.order||0)-(b.order||0));}
+
+function render(){
+  const v=view(data,key),[c0,c1]=pal(v.tint);
+  root.style.setProperty('--c0',c0);root.style.setProperty('--c1',c1);
+  $('hb').textContent=ico(v.glyph);$('title').textContent=v.title;
+  $('sub').textContent=[v.urgent?'⚡ '+v.urgent+' срочно':'',v.total?v.total+' '+plural(v.total):'пусто'].filter(Boolean).join(' · ');
+  const views=[['все','Все','checklist','blue'],['сводка','Сводка','calendar','purple'],['сегодня','Сегодня','sun','orange'],['срочные','Срочное','flame','red']]
+    .concat(lists().map(l=>[l.name,l.name,l.glyph,l.tint]));
+  const open=data.notes.filter(n=>!n.done);
+  $('chips').innerHTML=views.map(([k,label,g,t],i)=>{const cnt=i>3?open.filter(n=>{const l=data.lists.find(x=>x.name===k);return l&&n.listId===l.id;}).length:'';
+    return '<button class="chip'+(norm(k)===norm(v.key)?' on':'')+'" data-k="'+esc(k)+'" style="--cc:'+pal(t)[1]+'"><i>'+ico(g)+'</i>'+esc(label)+(cnt?' <b>'+cnt+'</b>':'')+'</button>';}).join('');
+  const items=v.items.concat(v.rest||[]);
+  let h='';
+  if(v.timeline&&v.items.length)h+='<div class="sec"><span>Со сроком</span></div>';
+  v.items.forEach(it=>h+=card(it,false,v));
+  if(v.timeline&&v.rest&&v.rest.length){h+='<div class="sec"><span>Без срока</span></div>';v.rest.forEach(it=>h+=card(it,false,v));}
+  if(!items.length)h+='<div class="empty">'+(v.timeline?'Дел нет':'Всё сделано ✓')+'</div>';
+  const done=doneFor(data,v);
+  if(done.length){h+='<div class="sec" id="dh"><span>Сделано · '+done.length+'</span><span>'+(showDone?'скрыть':'показать')+'</span></div>';if(showDone)done.forEach(it=>h+=card(it,true,v));}
+  $('main').innerHTML=h;
+  // куда записывать новое: открытый список, иначе «Дела»
+  const ls=lists(),cur=v.listName?ls.find(l=>l.name===v.listName):null,keep=$('target').value;
+  $('target').innerHTML=ls.map(l=>'<option value="'+l.id+'">'+ico(l.glyph)+' '+esc(l.name)+'</option>').join('');
+  const def=cur||ls.find(l=>norm(l.name)==='дела')||ls[0];
+  $('target').value=cur?cur.id:(keep&&ls.some(l=>l.id===keep)?keep:def&&def.id);
+}
+function card({note,list},done,v){
+  const late=!done&&note.remindAt&&note.remindAt<Date.now(),d=when(note.remindAt,true);
+  return '<div class="item'+(done?' done':'')+(note.urgent&&!done?' urgent':'')+'" data-id="'+note.id+'" style="--cc:'+pal(list.tint)[1]+'">'+
+    '<button class="chk" aria-label="Готово"></button><div class="body"><div class="t">'+(note.urgent&&!done?'⚡ ':'')+esc(note.title||note.text||'Без названия')+'</div>'+
+    '<div class="s">'+(d?'<span class="d'+(late?' late':'')+'">'+esc(d)+'</span>':'')+(v.listName?'':'<span class="dot"></span>'+esc(list.name))+'</div></div><button class="more">⋯</button></div>';
+}
+
+document.addEventListener('click',e=>{
+  const chip=e.target.closest('.chip');if(chip){key=chip.dataset.k;render();scrollTo(0,0);return;}
+  if(e.target.closest('#dh')){showDone=!showDone;render();return;}
+  const item=e.target.closest('.item');if(!item)return;const id=item.dataset.id;
+  if(e.target.closest('.chk')){const n=find(id),val=!n.done;item.classList.toggle('done',val);item.classList.add('pop');
+    touch(id,x=>x.done=val);send({t:'done',id,v:val});setTimeout(()=>{item.classList.add('leaving');setTimeout(render,280);},550);return;}
+  editSheet(id);
+});
+$('refresh').onclick=()=>send({t:'refresh'});
+const inp=$('new');
+inp.oninput=()=>$('send').disabled=!inp.value.trim();
+inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add();}};
+$('send').onclick=add;
+$('urg').onclick=()=>{urgNew=!urgNew;$('urg').classList.toggle('on',urgNew);};
+function add(){
+  const title=inp.value.trim();if(!title)return;
+  const listId=$('target').value,now=Date.now(),id=now.toString(36)+Math.random().toString(36).slice(2,7);
+  data.notes.push({id,listId,title,text:'',done:false,urgent:urgNew,remindAt:null,createdAt:now,updatedAt:now});
+  send({t:'add',id,listId,title,urgent:urgNew});
+  inp.value='';$('send').disabled=true;urgNew=false;$('urg').classList.remove('on');
+  const l=data.lists.find(x=>x.id===listId);toast('Записал в «'+(l?l.name:'')+'»');render();
+}
+const ov=$('ov');
+function close(){ov.className='';ov.innerHTML='';}
+ov.addEventListener('click',e=>{if(e.target===ov)close();});
+const pad=n=>String(n).padStart(2,'0');
+const toLocal=ms=>{if(!ms)return'';const d=new Date(ms);return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes());};
+function editSheet(id){
+  const n=find(id);if(!n)return;let urg=!!n.urgent;
+  ov.className='show';
+  ov.innerHTML='<div class="sheet"><textarea id="et">'+esc(n.title||n.text||'')+'</textarea>'+
+    '<div class="row three"><button class="pill'+(urg?' on':'')+'" id="eu">⚡ Срочно</button>'+
+    '<label class="pill date"><span id="edl"></span><input type="datetime-local" id="ed" value="'+toLocal(n.remindAt)+'"></label>'+
+    '<button class="pill" id="en">'+(n.done?'↩︎ Вернуть':'✓ Сделано')+'</button></div>'+
+    '<button class="clr" id="ec">убрать срок</button>'+
+    '<div class="row"><button class="pill del" id="ex">Удалить</button><button class="pill main" id="es">Сохранить</button></div></div>';
+  $('eu').onclick=()=>{urg=!urg;$('eu').classList.toggle('on',urg);};
+  const dl=()=>{const v=$('ed').value;$('edl').textContent=v?'📅 '+when(new Date(v).getTime(),true):'📅 Срок';$('ec').style.display=v?'':'none';};
+  $('ed').onchange=$('ed').oninput=dl;$('ec').onclick=()=>{$('ed').value='';dl();};dl();
+  $('en').onclick=()=>{const val=!n.done;touch(id,x=>x.done=val);send({t:'done',id,v:val});close();render();};
+  $('ex').onclick=()=>confirmDel(n);
+  $('es').onclick=()=>{
+    const t=$('et').value.trim(),dv=$('ed').value,when2=dv?new Date(dv).getTime():null;
+    if(t&&t!==(n.title||n.text||'')){touch(id,x=>{if(x.title||!x.text)x.title=t;else x.text=t;});send({t:'edit',id,title:t});}
+    if(urg!==!!n.urgent){touch(id,x=>x.urgent=urg);send({t:'urgent',id,v:urg});}
+    if((when2||null)!==(n.remindAt||null)){touch(id,x=>x.remindAt=when2);send({t:'date',id,v:when2});}
+    close();render();
+  };
+}
+function confirmDel(n){
+  ov.className='show center';
+  ov.innerHTML='<div class="dlg"><h3>Удалить дело?</h3><p>'+esc(n.title||n.text||'')+'<br>Отменить будет нельзя.</p>'+
+    '<div class="row"><button class="pill" id="cn">Отмена</button><button class="pill danger" id="cy" disabled>Удалить</button></div></div>';
+  setTimeout(()=>{const b=$('cy');if(b)b.disabled=false;},500);
+  $('cn').onclick=close;
+  $('cy').onclick=()=>{data.notes=data.notes.filter(x=>x.id!==n.id);send({t:'del',id:n.id});close();render();toast('Удалено');};
+}
+render();
+if(B.taskId&&find(B.taskId))editSheet(B.taskId);
+</script></body></html>`;
+}
+
+// одно действие страницы → правка файла в GitHub
+function applyAction(d, a) {
+  const x = a.id && d.notes.find(n => n.id === a.id), now = Date.now();
+  if (a.t === 'add') {
+    if (d.notes.some(n => n.id === a.id)) return false;
+    const list = alive(d, d.lists).find(l => l.id === a.listId) || alive(d, d.lists).find(l => norm(l.name) === 'дела');
+    if (!list) throw new Error('нет такого списка');
+    const p = parseSpeech(a.title);
+    d.notes.push({ id: a.id, listId: list.id, title: p.text || a.title, text: '', category: '', done: false, urgent: !!(a.urgent || p.urgent),
+      photos: [], createdAt: now, updatedAt: now, remindAt: null });
+    return;
+  }
+  if (a.t === 'del') { d.notes = d.notes.filter(n => n.id !== a.id); (d.deleted = d.deleted || []).push({ id: a.id, at: now }); return; }
+  if (!x) return false;
+  if (a.t === 'done') x.done = !!a.v;
+  else if (a.t === 'urgent') x.urgent = !!a.v;
+  else if (a.t === 'date') x.remindAt = a.v || null;
+  else if (a.t === 'edit') { if (x.title || !x.text) x.title = a.title; else x.text = a.title; }
+  else return false;
+  x.updatedAt = now;
+}
+const MSG = { add: 'Блокнот: записано из виджета', done: 'Блокнот: отмечено из виджета', urgent: 'Блокнот: срочность из виджета',
+  date: 'Блокнот: срок из виджета', edit: 'Блокнот: правка из виджета', del: 'Блокнот: удалено из виджета' };
+
+async function showApp(token, param, taskId) {
+  let data = (await load(token)).data;
+  const wv = new WebView();
+  await wv.loadHTML(appHtml(data, param || 'все', taskId || ''));
+  let open = true;
+  const shown = wv.present(true).then(() => { open = false; return null; });
+  while (open) {
+    const raw = await Promise.race([wv.evaluateJavaScript('waitAction(completion)', true), shown]);
+    if (!raw || !open) break;
+    let reply;
+    try {
+      const a = JSON.parse(raw);
+      if (a.t === 'refresh') data = (await load(token)).data;
+      else { await update(token, d => applyAction(d, a), MSG[a.t] || 'Блокнот: из виджета'); data = readCache().data; }
+      reply = { data: slim(data) };
+    } catch (e) {
+      try { data = (await load(token)).data; } catch (e2) {}
+      reply = { error: e.message, data: slim(data) };
+    }
+    if (open) await wv.evaluateJavaScript('ack(' + JSON.stringify(reply).replace(/</g, '\\u003c') + ')', false);
+  }
+}
+
 async function chooseLook(token) {
   const cur = readLook();
   const a = new Alert(); a.title = 'Оформление виджета'; a.message = 'Как в Блокноте: ⋮ → Оформление.';
