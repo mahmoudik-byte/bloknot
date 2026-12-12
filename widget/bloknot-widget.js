@@ -19,7 +19,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.5';
+const VERSION = '2.6';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -568,6 +568,7 @@ header{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 1
 .hb{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:rgba(255,255,255,.25)}
 .ht{flex:1;min-width:0}.ht h1{margin:0;font:800 26px/1.1 ui-rounded,-apple-system,sans-serif;letter-spacing:-.3px}
 .ht p{margin:3px 0 0;font-size:13.5px;opacity:.85}
+.fbtn{border:0;background:rgba(255,255,255,.22);color:inherit;height:40px;border-radius:20px;padding:0 13px;font-size:14px;font-weight:600;margin-right:8px;white-space:nowrap}
 .ibtn{border:0;background:rgba(255,255,255,.22);color:inherit;width:40px;height:40px;border-radius:50%;font-size:19px}
 .ibtn.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 .chips{display:flex;gap:8px;overflow-x:auto;margin:14px -18px 0;padding:0 18px 2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
@@ -623,7 +624,7 @@ footer{position:fixed;left:0;right:0;bottom:0;z-index:6;padding:10px 12px calc(e
 #toast.show{transform:translate(-50%,0)}
 </style></head><body>
 <header><div class="top"><div class="hb" id="hb"></div><div class="ht"><h1 id="title"></h1><p id="sub"></p></div>
-<button class="ibtn" id="refresh" aria-label="Обновить">↻</button></div><div class="chips" id="chips"></div></header>
+<button class="fbtn" id="full" aria-label="Открыть полный Блокнот">Блокнот ↗</button><button class="ibtn" id="refresh" aria-label="Обновить">↻</button></div><div class="chips" id="chips"></div></header>
 <main id="main"></main>
 <footer><div class="compose"><select id="target"></select><input id="new" placeholder="Новое дело…" enterkeyhint="send" autocomplete="off">
 <button class="urg" id="urg" aria-label="Срочно">⚡</button><button class="send" id="send" disabled>↑</button></div></footer>
@@ -689,6 +690,7 @@ document.addEventListener('click',e=>{
   editSheet(id);
 });
 $('refresh').onclick=()=>send({t:'refresh'});
+$('full').onclick=()=>{out.push({t:'safari',url:view(data,key).url});toast('Открываю полный Блокнот в Safari…');};
 const inp=$('new');
 inp.oninput=()=>$('send').disabled=!inp.value.trim();
 inp.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();add();}};
@@ -783,6 +785,7 @@ async function showApp(token, param, taskId) {
     let reply;
     try {
       const a = JSON.parse(raw);
+      if (a.t === 'safari') { if (/^https:\/\/mahmoudik-byte\.github\.io\/bloknot\//.test(a.url || '')) Safari.open(a.url); continue; }
       if (a.t === 'refresh') data = (await load(token)).data;
       else { await update(token, d => applyAction(d, a), MSG[a.t] || 'Блокнот: из виджета'); data = readCache().data; }
       reply = { data: slim(data) };
@@ -988,6 +991,7 @@ if (config.runsInWidget) {
         ['Показать большой виджет', async () => (await bigWidget(token, readView(), 'large')).presentLarge()],
         ['Записать голосом', () => sayInApp(token, '')],
         ['Простой список', () => showList(token, 'все', '')],
+        ['Полный Блокнот (Safari)', () => Safari.open(APP)],
         ['Обновить скрипт', () => selfUpdate()],
       ];
       for (const [label] of items) m.addAction(label);
