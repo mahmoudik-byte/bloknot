@@ -1,4 +1,4 @@
-// Блокнот · виджет для Scriptable (iPhone), версия 2.2 · 13.12.2026
+// Блокнот · виджет для Scriptable (iPhone), версия 2.4 · 12.12.2026
 // Оформление как в Блокноте: Цветные плитки, Наклейки, Дудл, Стекло; светлая/тёмная (меню скрипта → «Оформление»).
 // Нажатия открывают сам скрипт в Scriptable: страница в стиле Блокнота — разделы, галочки, «Новое дело…»,
 // правка текста, срок, срочно, удаление с подтверждением.
@@ -11,12 +11,13 @@
 //   сегодня       — срок сегодня или просрочено, плюс срочные
 //   срочные       — только срочные
 //   <название>    — один список, например: Работа, Покупки
+// Поле пустое — показывается выбранное в меню скрипта → «Что показывает виджет» (выбор из списка, без набора).
 // Несколько виджетов с разными параметрами кладутся стопкой и листаются вверх-вниз.
 //
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.3';
+const VERSION = '2.4';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -28,7 +29,9 @@ const PAL = { red: ['#ff6b6b', '#d93636'], orange: ['#ffa94d', '#d97f00'], yello
 const PALETTE = Object.fromEntries(Object.entries(PAL).map(([k, v]) => [k, v[1]]));
 const THEMES = { solid: 'Цветные плитки', sticker: 'Наклейки', doodle: 'Дудл', glass: 'Стекло' };
 const LIGHTS = { auto: 'Как на телефоне', light: 'Светлая', dark: 'Тёмная' };
-const LOOK_KEY = 'bloknot-widget-look';
+const LOOK_KEY = 'bloknot-widget-look', VIEW_KEY = 'bloknot-widget-view';
+// что показывать виджетам с пустым Parameter (выбор в меню скрипта)
+function readView() { try { return Keychain.contains(VIEW_KEY) ? Keychain.get(VIEW_KEY) : ''; } catch (e) { return ''; } }
 function readLook() {
   try { const l = JSON.parse(Keychain.get(LOOK_KEY)); return { theme: THEMES[l.theme] ? l.theme : 'solid', mode: LIGHTS[l.mode] ? l.mode : 'auto' }; }
   catch (e) { return { theme: 'solid', mode: 'auto' }; }
@@ -871,6 +874,25 @@ async function showList(token, param, taskId) {
   await table.present(true);
   await queue;
 }
+// выбор вида списком: сохраняется для виджетов с пустым Parameter, слово — в буфер для отдельного виджета
+async function chooseView(token) {
+  let data;
+  try { data = (await load(token)).data; } catch (e) { const c = readCache(); if (!c) return tell('Нет связи', e.message); data = c.data; }
+  const lists = alive(data, data.lists).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const opts = [['все', 'Все дела'], ['сводка', 'Сводка по датам'], ['сегодня', 'Сегодня'], ['срочные', 'Срочное'], ...lists.map(l => [l.name, l.name])];
+  const cur = norm(readView() || 'все');
+  const a = new Alert(); a.title = 'Что показывает виджет';
+  a.message = 'Для виджетов, у которых поле Parameter пустое.';
+  for (const [k, label] of opts) a.addAction((norm(k) === cur ? '✓ ' : '') + label);
+  a.addCancelAction('Отмена');
+  const ch = await a.presentSheet(); if (ch === -1) return;
+  const [k, label] = opts[ch];
+  Keychain.set(VIEW_KEY, k);
+  Pasteboard.copy(k);
+  await tell('Готово ✓', 'Виджеты с пустым Parameter теперь показывают «' + label + '». Обновятся сами за 10–15 минут.' +
+    '\n\nСлово «' + k + '» скопировано. Чтобы только один виджет показывал другое: держи палец на виджете → «Изменить виджет» → Parameter → вставить.');
+  await (await bigWidget(token, k, 'large')).presentLarge();
+}
 async function chooseLook(token) {
   const cur = readLook();
   const a = new Alert(); a.title = 'Оформление виджета'; a.message = 'Как в Блокноте: ⋮ → Оформление.';
@@ -885,7 +907,7 @@ async function chooseLook(token) {
 
 // ---------- запуск ----------
 const q = args.queryParameters || {};
-const param = args.widgetParameter || '';
+const param = args.widgetParameter || readView();
 if (config.runsInWidget) {
   const token = await getToken(false);
   const fam = config.widgetFamily || 'medium';
@@ -917,17 +939,20 @@ if (config.runsInWidget) {
       const m = new Alert();
       m.title = 'Блокнот · виджет ' + VERSION;
       m.message = 'Ключ сохранён. Оформление: ' + THEMES[readLook().theme] + ', ' + LIGHTS[readLook().mode].toLowerCase() + '.';
-      m.addAction('Открыть дела'); m.addAction('Оформление виджета'); m.addAction('Показать большой виджет'); m.addAction('Записать голосом');
-      m.addAction('Простой список'); m.addAction('Обновить скрипт');
+      const items = [
+        ['Открыть дела', () => showApp(token, 'все', '')],
+        ['Что показывает виджет', () => chooseView(token)],
+        ['Оформление виджета', () => chooseLook(token)],
+        ['Показать большой виджет', async () => (await bigWidget(token, readView(), 'large')).presentLarge()],
+        ['Записать голосом', () => sayInApp(token, '')],
+        ['Простой список', () => showList(token, 'все', '')],
+        ['Обновить скрипт', () => selfUpdate()],
+      ];
+      for (const [label] of items) m.addAction(label);
       m.addDestructiveAction('Заменить ключ'); m.addCancelAction('Готово');
       const ch = await m.present();
-      if (ch === 0) await showApp(token, 'все', '');
-      if (ch === 1) await chooseLook(token);
-      if (ch === 2) await (await bigWidget(token, '', 'large')).presentLarge();
-      if (ch === 3) await sayInApp(token, '');
-      if (ch === 4) await showList(token, 'все', '');
-      if (ch === 5) await selfUpdate();
-      if (ch === 6) { Keychain.remove(KEY); await getToken(true); }
+      if (ch >= 0 && ch < items.length) await items[ch][1]();
+      if (ch === items.length) { Keychain.remove(KEY); await getToken(true); }
     }
   }
 }
