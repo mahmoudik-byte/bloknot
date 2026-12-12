@@ -19,7 +19,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.7';
+const VERSION = '2.9';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -29,7 +29,7 @@ const PAL = { red: ['#ff6b6b', '#d93636'], orange: ['#ffa94d', '#d97f00'], yello
   teal: ['#38d9a9', '#009985'], blue: ['#4dabf7', '#1690c9'], navy: ['#748ffc', '#3654ad'], purple: ['#cc8bf5', '#a865d6'],
   pink: ['#f78fb8', '#d9608f'], gray: ['#a3aeb8', '#6b7882'] };
 const PALETTE = Object.fromEntries(Object.entries(PAL).map(([k, v]) => [k, v[1]]));
-const THEMES = { solid: 'Цветные плитки', sticker: 'Наклейки', doodle: 'Дудл', glass: 'Стекло' };
+const THEMES = { solid: 'Цветные плитки', clean: 'Белый / чёрный (как iOS)', sticker: 'Наклейки', doodle: 'Дудл', glass: 'Стекло' };
 const LIGHTS = { auto: 'Как на телефоне', light: 'Светлая', dark: 'Тёмная' };
 const LOOK_KEY = 'bloknot-widget-look', VIEW_KEY = 'bloknot-widget-view';
 // что показывать виджетам с пустым Parameter (выбор в меню скрипта)
@@ -64,7 +64,12 @@ function look(tint) {
   const col = (l, la, d, da) => mode === 'light' ? new Color(l, la) : mode === 'dark' ? new Color(d, da)
     : Color.dynamic(new Color(l, la), new Color(d, da));
   const one = (l, d) => col(l, 1, d, 1);
-  if (theme === 'solid') C = {
+  if (theme === 'clean') C = {  // белый/чёрный фон как у виджетов iOS, цвет — только значкам и срокам
+    bg: one('#ffffff', '#1c1c1e'),
+    text: one('#1c1c1e', '#f2f2f7'), muted: one('#6e6e73', '#98989f'), faint: one('#a1a1a6', '#636366'),
+    red: one('#e03131', '#ff6b6b'), date: one(c1, c0), chip: one('#f2f2f7', '#2c2c2e'),
+    badgeBg: t => new Color(PALETTE[t] || c1), badgeFg: () => Color.white(), accent: one(c1, c0) };
+  else if (theme === 'solid') C = {
     bg: [one(c0, mix(c1, '#000000', 0.35)), one(c1, mix(c1, '#000000', 0.62))],
     text: one('#ffffff', '#ffffff'), muted: col('#ffffff', 0.82, '#ffffff', 0.75), faint: col('#ffffff', 0.62, '#ffffff', 0.5),
     red: one('#fff3bf', '#ffe066'), date: one('#ffffff', '#ffffff'), chip: col('#ffffff', 0.22, '#ffffff', 0.14),
@@ -97,6 +102,8 @@ function paint(w) {
 }
 const RUN = 'scriptable:///run/' + encodeURIComponent(Script.name());
 const openUrl = param => RUN + '?open=' + encodeURIComponent(param || 'все');
+// микрофон: диктовка в самом Scriptable (команда «В Блокнот» не нужна); в виде списка — сразу в этот список
+const sayUrl = v => RUN + '?say=1' + (v && v.listName ? '&list=' + encodeURIComponent(v.listName) : '');
 const SF = { heart: 'heart.fill', medkit: 'cross.case.fill', cross: 'cross.fill', crosscircle: 'cross.circle.fill',
   shield: 'shield.fill', pill: 'pills.fill', syringe: 'syringe.fill', thermo: 'thermometer.medium',
   checklist: 'checklist', checkcircle: 'checkmark.circle.fill', note: 'note.text', briefcase: 'briefcase.fill',
@@ -275,7 +282,7 @@ function header(w, v, family, stale) {
   h.addSpacer();
   if (family !== 'small') {
     const plus = h.addStack();
-    plus.url = 'shortcuts://run-shortcut?name=' + encodeURIComponent(CAPTURE_SHORTCUT);
+    plus.url = sayUrl(v);
     const sym = SFSymbol.named('plus.circle.fill'); sym.applyFont(Font.semiboldSystemFont(24));
     const img = plus.addImage(sym.image); img.tintColor = C.accent; img.imageSize = new Size(26, 26);
   }
@@ -305,6 +312,16 @@ function chips(w, list, perRow) {
   }
 }
 
+// подробности под названием: список, начало текста, фото, давность записи (если нет срока)
+function details(note, list, v, age) {
+  const title = note.title || note.text || '';
+  const body = note.title && note.text ? String(note.text).replace(/\s+/g, ' ').trim() : '';
+  const ph = (note.photos || []).length;
+  const days = note.createdAt ? Math.floor((dayStart(Date.now()) - dayStart(note.createdAt)) / DAY) : -1;
+  const ago = !age || days < 0 ? '' : days === 0 ? 'записано сегодня' : days === 1 ? 'записано вчера' : 'записано ' + days + ' дн. назад';
+  return [v.mixed || v.timeline || !v.listName ? list.name : '', ph ? '📷 ' + ph : '', body, ago].filter(Boolean).join(' · ') || list.name;
+}
+
 // roomy — дел мало, места много: крупнее, в две строки, под названием — список и срок
 function row(w, item, v, family, roomy) {
   const { note, list } = item;
@@ -323,14 +340,15 @@ function row(w, item, v, family, roomy) {
   }
   const label = when(note.remindAt, true);
   if (roomy) {
-    badge(r, list.glyph, list.tint, 26);
-    r.addSpacer(10);
+    const mid = roomy === 'mid';  // large: строка короче — одна строка названия и подробности под ней
+    badge(r, list.glyph, list.tint, mid ? 22 : 26);
+    r.addSpacer(mid ? 8 : 10);
     const col = r.addStack(); col.layoutVertically();
-    txt(col, (note.urgent ? '⚡ ' : '') + title, Font.semiboldSystemFont(16), C.text, 2);
+    txt(col, (note.urgent ? '⚡ ' : '') + title, Font.semiboldSystemFont(mid ? 14.5 : 16), C.text, mid ? 1 : 2);
     col.addSpacer(2);
     const sub = col.addStack(); sub.centerAlignContent();
-    if (label) { txt(sub, label, Font.semiboldSystemFont(12.5), late ? C.red : C.date); sub.addSpacer(6); }
-    txt(sub, list.name, Font.mediumSystemFont(12.5), C.muted);
+    if (label) { const d = txt(sub, label, Font.semiboldSystemFont(mid ? 11.5 : 12.5), late ? C.red : C.date); d.minimumScaleFactor = 1; sub.addSpacer(6); }
+    txt(sub, details(note, list, v, !label), Font.mediumSystemFont(mid ? 11.5 : 12.5), C.muted);
     r.addSpacer();
     return;
   }
@@ -347,8 +365,8 @@ function row(w, item, v, family, roomy) {
   r.addSpacer();
 }
 
-// нижние кнопки большого виджета: записать (команда «В Блокнот») и открыть все дела
-function actions(w) {
+// нижние кнопки большого виджета: записать голосом (в самом Scriptable) и открыть все дела
+function actions(w, v) {
   const st = w.addStack(); st.spacing = 8;
   const btn = (label, sym, url) => {
     const b = st.addStack(); b.centerAlignContent(); b.backgroundColor = C.chip; b.cornerRadius = 12; b.setPadding(9, 10, 9, 10); b.url = url;
@@ -356,7 +374,7 @@ function actions(w) {
     const s = SFSymbol.named(sym); s.applyFont(Font.semiboldSystemFont(14)); const im = b.addImage(s.image); im.tintColor = C.text; im.imageSize = new Size(16, 16);
     b.addSpacer(6); txt(b, label, Font.semiboldSystemFont(13.5), C.text); b.addSpacer();
   };
-  btn('Записать', 'mic.fill', 'shortcuts://run-shortcut?name=' + encodeURIComponent(CAPTURE_SHORTCUT));
+  btn('Записать', 'mic.fill', sayUrl(v));
   btn('Все дела', 'list.bullet', openUrl('все'));
 }
 
@@ -380,6 +398,7 @@ async function bigWidget(token, param, family) {
   const v = view(data, param);
   look(v.tint); paint(w);
   v.url = openUrl(v.key); w.url = v.url;
+  if (family !== 'small' && family !== 'medium' && !v.timeline) return tidyBig(w, v, family, stale);
   // small/medium — как раньше; large и всё крупнее (в том числе высокие виджеты новых iOS) — с плашками и кнопками
   const big = family !== 'small' && family !== 'medium';
   const tall = big && family !== 'large';
@@ -392,8 +411,10 @@ async function bigWidget(token, param, family) {
   }
   const all = v.items.length + (v.timeline && v.rest ? v.rest.length : 0);
   // крупные строки помещаются: в large — до 4, в высоком — до 8 (при плашках в два ряда — на одну меньше)
-  const roomy = big && all > 0 && all <= (tall ? 8 : 4) - (v.chips && v.chips.length > 3 ? 1 : 0);
-  const gap = family === 'small' ? 4 : roomy ? 12 : big ? 7 : 5;
+  const roomy = !big || !all ? false : tall ? all <= 8 - (v.chips && v.chips.length > 3 ? 1 : 0) && 'big'
+    : all <= 5 - (v.chips && v.chips.length > 3 ? 1 : 0) ? (all <= 4 ? 'big' : 'mid') : false;
+  const gap = family === 'small' ? 4 : roomy === 'big' ? 12 : roomy ? 4 : big ? 7 : 5;
+  if (roomy === 'mid') cap = Math.min(cap, 5);
   if (!all) txt(w, v.timeline ? 'Дел нет' : 'Всё сделано ✓', Font.mediumSystemFont(14), C.muted);
   if (!v.items.length && v.timeline && v.rest && v.rest.length) { txt(w, 'Дел со сроком нет', Font.mediumSystemFont(12), C.muted); w.addSpacer(gap); cap--; }
   let shown = 0;
@@ -406,8 +427,120 @@ async function bigWidget(token, param, family) {
   }
   w.addSpacer();
   if (all > shown) { txt(w, 'ещё ' + (all - shown) + ' →', Font.semiboldSystemFont(11), C.muted); w.addSpacer(8); }
-  if (big) actions(w);
+  if (big) actions(w, v);
   return w;
+}
+
+// ---------- большой виджет 2.9: разделы «Срочно / Сегодня / Дальше», строки по месту ----------
+// высота содержимого (pt) — примерно; строки ужимаются, чтобы кнопки внизу всегда влезали
+const BIG_H = { large: 372, tall: 560 };
+function tidyBig(w, v, family, stale) {
+  const tall = family !== 'large';
+  let room = BIG_H[tall ? 'tall' : 'large'];
+  w.setPadding(14, 15, 12, 15);
+  // шапка: значок, название, дата и счёт; справа — микрофон
+  const h = w.addStack(); h.centerAlignContent(); h.url = v.url;
+  badge(h, v.glyph, v.tint, 26); h.addSpacer(9);
+  const tt = h.addStack(); tt.layoutVertically();
+  txt(tt, v.title, Font.boldRoundedSystemFont(17), C.text);
+  const d = new Date(), info = [WD[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()],
+    v.total ? v.total + ' ' + plural(v.total) : 'пусто'].join(' · ');
+  txt(tt, stale ? 'нет сети · ' + info : info, Font.mediumSystemFont(11.5), stale ? C.red : C.muted);
+  h.addSpacer();
+  const mic = h.addStack(); mic.size = new Size(34, 34); mic.cornerRadius = 17; mic.backgroundColor = C.chip; mic.centerAlignContent(); mic.url = sayUrl(v);
+  const ms = SFSymbol.named('mic.fill'); ms.applyFont(Font.semiboldSystemFont(15)); const mi = mic.addImage(ms.image); mi.tintColor = C.accent; mi.imageSize = new Size(16, 16);
+  room -= 36;
+  // плашки — только списки, где что-то есть
+  const cs = (v.chips || []).filter(c => c.count > 0).slice(0, tall ? 6 : 3);
+  if (cs.length) { w.addSpacer(10); chips(w, cs, 3); room -= 10 + (cs.length > 3 ? 64 : 30); }
+  room -= 44; // кнопки внизу
+  // разделы
+  const today = dayStart(), tomorrow = today + DAY, now = Date.now();
+  const sec = [['СРОЧНО', []], ['СЕГОДНЯ', []], ['ДАЛЬШЕ', []]];
+  for (const it of v.items) {
+    const n = it.note;
+    if (n.urgent || (n.remindAt && n.remindAt < now)) sec[0][1].push(it);
+    else if (n.remindAt && n.remindAt < tomorrow) sec[1][1].push(it);
+    else sec[2][1].push(it);
+  }
+  const used = sec.filter(s => s[1].length);
+  if (!used.length) {
+    w.addSpacer();
+    const e = txt(w, 'Всё сделано ✓', Font.semiboldRoundedSystemFont(17), C.muted); e.centerAlignText();
+    w.addSpacer(); bigButtons(w, v); return w;
+  }
+  // раскладка по месту: заголовок раздела 22, строка подробная 46, короткая 26
+  const HEAD = 22, FULL = 44, SHORT = 24;
+  const plan = []; let left = room - used.length * HEAD - 16;
+  const flat = used.flatMap(s => s[1]);
+  let fit = 0; for (const _ of flat) { if (left - SHORT < 0) break; left -= SHORT; fit++; }
+  if (fit < flat.length) { // не влезли все: место под строку «ещё N», подробных строк нет
+    left += 0; while (fit > 1 && left < 20) { fit--; left += SHORT; }
+    left = 0;
+    // разделы, которые не попадут на экран, не занимают места под заголовок
+    let k = 0, need = 0; for (const s of used) { if (k >= fit) break; need++; k += s[1].length; }
+    const extra = (used.length - need) * HEAD; let add = Math.floor(extra / SHORT);
+    while (add-- > 0 && fit < flat.length - 1) fit++;
+  }
+  // сначала подробные строки получают верхние дела
+  const full = new Set(); for (let i = 0; i < fit && left >= FULL - SHORT; i++) { full.add(flat[i]); left -= FULL - SHORT; }
+  // все строки подробные и место ещё есть — раздвигаем, чтобы низ не пустовал
+  const air = full.size === fit && fit === flat.length ? Math.min(10, Math.floor(left / (fit + used.length))) : 0;
+  let shown = 0;
+  w.addSpacer(8);
+  for (const [name, arr] of used) {
+    if (shown >= fit) break;
+    w.addSpacer(4 + air);
+    const hd = txt(w, name + (arr.length > 1 ? ' · ' + arr.length : ''), Font.boldSystemFont(10.5), name === 'СРОЧНО' ? C.red : name === 'СЕГОДНЯ' ? C.date : C.faint);
+    w.addSpacer(3);
+    for (const it of arr) { if (shown >= fit) break; tidyRow(w, it, v, full.has(it)); w.addSpacer((full.has(it) ? 6 : 4) + air); shown++; }
+  }
+  w.addSpacer();
+  if (flat.length > shown) { const m = txt(w, 'ещё ' + (flat.length - shown) + ' ' + plural(flat.length - shown) + ' — открыть все →', Font.semiboldSystemFont(11.5), C.muted); w.addSpacer(7); }
+  bigButtons(w, v);
+  return w;
+}
+const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
+// строка: цветная полоска слева (красная — срочно/просрочено, иначе цвет списка), название, подробности
+function tidyRow(w, item, v, full) {
+  const { note, list } = item;
+  const late = note.remindAt && note.remindAt < Date.now();
+  const hotOne = note.urgent || late;
+  const r = w.addStack(); r.url = RUN + '?task=' + encodeURIComponent(note.id) + '&open=' + encodeURIComponent(v.key);
+  r.centerAlignContent();
+  const bar = r.addStack(); bar.size = new Size(4, full ? 32 : 15); bar.cornerRadius = 2;
+  bar.backgroundColor = hotOne ? C.red : C.theme === 'solid' ? C.muted : new Color(PALETTE[list.tint] || PALETTE.blue);
+  r.addSpacer(9);
+  const col = r.addStack(); col.layoutVertically();
+  const title = note.title || note.text || 'Без названия';
+  const label = when(note.remindAt, true);
+  if (!full) {
+    const line = col.addStack(); line.centerAlignContent();
+    if (label) { txt(line, label, Font.semiboldSystemFont(12), late ? C.red : C.date); line.addSpacer(6); }
+    txt(line, title, Font.mediumSystemFont(14), C.text);
+    // где лежит: в общем виде — название списка справа
+    if (v.mixed && title.length + (label ? label.length : 0) < 34) { line.addSpacer(); line.addSpacer(6); txt(line, list.name.length > 11 ? list.name.slice(0, 10) + '…' : list.name, Font.mediumSystemFont(11.5), C.faint); }
+  } else {
+    txt(col, title, Font.semiboldSystemFont(15), C.text, 1);
+    col.addSpacer(2);
+    const sub = col.addStack(); sub.centerAlignContent();
+    if (label) { txt(sub, label, Font.semiboldSystemFont(12), late ? C.red : C.date); sub.addSpacer(6); }
+    txt(sub, details(note, list, v, !label), Font.systemFont(12), C.muted);
+  }
+  r.addSpacer();
+}
+function bigButtons(w, v) {
+  const st = w.addStack(); st.spacing = 8;
+  const btn = (label, sym, url, strong) => {
+    const b = st.addStack(); b.centerAlignContent(); b.cornerRadius = 13; b.setPadding(10, 10, 10, 10); b.url = url;
+    b.backgroundColor = strong ? C.accent : C.chip;
+    const fg = strong ? (C.theme === 'solid' ? new Color(PALETTE[v.tint] || PALETTE.blue) : Color.white()) : C.text;
+    b.addSpacer();
+    const s = SFSymbol.named(sym); s.applyFont(Font.semiboldSystemFont(14)); const im = b.addImage(s.image); im.tintColor = fg; im.imageSize = new Size(16, 16);
+    b.addSpacer(6); txt(b, label, Font.semiboldSystemFont(14), fg); b.addSpacer();
+  };
+  btn('Записать', 'mic.fill', sayUrl(v), true);
+  btn(v.listName ? 'Весь список' : 'Все дела', 'list.bullet', v.url, false);
 }
 
 // экран блокировки: iOS красит сам, места мало
@@ -420,7 +553,7 @@ async function lockWidget(token, param, family) {
   const t = (s, f) => { const x = w.addText(s); x.font = f; x.lineLimit = 1; return x; };
   if (family === 'accessoryCircular') {
     w.addAccessoryWidgetBackground = true;
-    w.url = 'shortcuts://run-shortcut?name=' + encodeURIComponent(CAPTURE_SHORTCUT);
+    w.url = sayUrl(null);
     const sym = SFSymbol.named('plus'); sym.applyFont(Font.boldSystemFont(20));
     const st = w.addStack(); st.addSpacer(); const im = st.addImage(sym.image); im.imageSize = new Size(20, 20); st.addSpacer();
     const n = t(v ? (v.urgent ? '⚡' + v.urgent : String(v.total)) : '…', Font.semiboldSystemFont(11)); n.centerAlignText();
@@ -533,8 +666,8 @@ function doneFor(data, v) {
 // для страницы: только живые списки и дела, без фото
 function slim(data) {
   const lists = alive(data, data.lists).map(({ id, name, type, glyph, tint, order }) => ({ id, name, type, glyph, tint, order }));
-  const notes = alive(data, data.notes).map(({ id, listId, title, text, done, urgent, remindAt, order, createdAt, updatedAt }) =>
-    ({ id, listId, title, text, done, urgent, remindAt, order, createdAt, updatedAt }));
+  const notes = alive(data, data.notes).map(({ id, listId, title, text, done, urgent, remindAt, order, createdAt, updatedAt, photos }) =>
+    ({ id, listId, title, text, done, urgent, remindAt, order, createdAt, updatedAt, pc: (photos || []).length }));
   return { lists, notes, deleted: [] };
 }
 const EMOJI = { heart: '❤️', medkit: '🩺', cross: '✚', crosscircle: '✚', shield: '🛡️', pill: '💊', syringe: '💉', thermo: '🌡️',
@@ -566,9 +699,9 @@ header{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 1
 :root.sticker header,:root.glass header{color:#1f2a37;background:linear-gradient(135deg,color-mix(in srgb,var(--c0) 45%,#fff),color-mix(in srgb,var(--c0) 20%,#fff))}
 .top{display:flex;align-items:center;gap:12px}
 .hb{width:44px;height:44px;border-radius:14px;display:grid;place-items:center;font-size:22px;background:rgba(255,255,255,.25)}
-.ht{flex:1;min-width:0}.ht h1{margin:0;font:800 26px/1.1 ui-rounded,-apple-system,sans-serif;letter-spacing:-.3px}
-.ht p{margin:3px 0 0;font-size:13.5px;opacity:.85}
-.fbtn{border:0;background:rgba(255,255,255,.22);color:inherit;height:40px;border-radius:20px;padding:0 13px;font-size:14px;font-weight:600;margin-right:8px;white-space:nowrap}
+.ht{flex:1;min-width:0}.ht h1{margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:800 25px/1.1 ui-rounded,-apple-system,sans-serif;letter-spacing:-.3px}
+.ht p{margin:3px 0 0;font-size:13.5px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fbtn{border:0;background:rgba(255,255,255,.22);color:inherit;height:40px;border-radius:20px;padding:0 12px;font-size:13.5px;font-weight:600;margin-right:6px;white-space:nowrap;flex:none}
 .ibtn{border:0;background:rgba(255,255,255,.22);color:inherit;width:40px;height:40px;border-radius:50%;font-size:19px}
 .ibtn.spin{animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
 .chips{display:flex;gap:8px;overflow-x:auto;margin:14px -18px 0;padding:0 18px 2px;scrollbar-width:none}.chips::-webkit-scrollbar{display:none}
@@ -578,8 +711,8 @@ header{position:sticky;top:0;z-index:5;padding:calc(env(safe-area-inset-top) + 1
 .chip i{font-style:normal;width:24px;height:24px;border-radius:8px;display:grid;place-items:center;font-size:13px;background:var(--cc);color:#fff}
 .chip b{font-weight:700;opacity:.7}
 main{padding:14px 14px calc(env(safe-area-inset-bottom) + 96px)}
-.sec{margin:18px 6px 8px;font:700 12px -apple-system,sans-serif;letter-spacing:.6px;color:var(--muted);text-transform:uppercase;display:flex;justify-content:space-between}
-.item{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:18px;padding:13px 10px 13px 14px;margin-bottom:9px;
+.sec{margin:16px 6px 7px;font:700 12px -apple-system,sans-serif;letter-spacing:.6px;color:var(--muted);text-transform:uppercase;display:flex;justify-content:space-between}
+.item{display:flex;align-items:center;gap:12px;background:var(--card);border-radius:16px;padding:10px 8px 10px 13px;margin-bottom:7px;
   box-shadow:0 1px 3px rgba(0,0,0,.06);animation:in .28s cubic-bezier(.22,.8,.3,1) both;transition:opacity .3s,transform .3s}
 @keyframes in{from{opacity:0;transform:translateY(8px)}}
 .item.urgent{box-shadow:inset 4px 0 0 var(--red),0 1px 3px rgba(0,0,0,.06)}
@@ -587,9 +720,11 @@ main{padding:14px 14px calc(env(safe-area-inset-bottom) + 96px)}
 .done .chk{background:var(--cc)}.done .chk::after{content:'✓';font-weight:800}
 .pop .chk{animation:pop .35s}@keyframes pop{50%{transform:scale(1.25)}}
 .done .t{color:var(--muted);text-decoration:line-through}
-.body{flex:1;min-width:0}.t{font-weight:600;font-size:16.5px;word-wrap:break-word}
+.body{flex:1;min-width:0}.t{font-weight:600;font-size:16px;word-wrap:break-word}
+ .x{margin-top:3px;font-size:13.5px;color:var(--muted);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .s{margin-top:4px;font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .s .d{color:var(--c1);font-weight:600}.s .late{color:var(--red)}
+ .sec.hot{color:var(--red)}.sec.today{color:var(--c1)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--cc)}
 .more{flex:none;border:0;background:none;color:var(--muted);font-size:22px;width:34px;height:34px;border-radius:50%}
 .empty{text-align:center;color:var(--muted);padding:40px 0;font-size:17px}
@@ -607,7 +742,9 @@ footer{position:fixed;left:0;right:0;bottom:0;z-index:6;padding:10px 12px calc(e
 .sheet{width:100%;background:var(--card);border-radius:24px 24px 0 0;padding:10px 18px calc(env(safe-area-inset-bottom) + 18px);animation:up .3s cubic-bezier(.22,.8,.3,1)}
 @keyframes up{from{transform:translateY(100%)}}
 .sheet::before{content:'';display:block;width:40px;height:5px;border-radius:3px;background:var(--line);margin:0 auto 14px}
-.sheet textarea{width:100%;min-height:84px;border:0;border-radius:14px;background:var(--field);color:var(--text);font:17px/1.35 -apple-system,sans-serif;padding:12px;resize:none;outline:none;-webkit-user-select:text;user-select:text}
+.sheet textarea.sm{min-height:58px;margin-top:8px;font-size:15px}
+ .mv{width:100%;margin-top:8px;border:0;border-radius:14px;padding:11px 12px;font:600 15px -apple-system,sans-serif;background:var(--field);color:var(--text);-webkit-appearance:none}
+ .sheet textarea{width:100%;min-height:60px;border:0;border-radius:14px;background:var(--field);color:var(--text);font:17px/1.35 -apple-system,sans-serif;padding:12px;resize:none;outline:none;-webkit-user-select:text;user-select:text}
 .row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
 .pill{border:0;border-radius:14px;padding:11px 14px;font:600 15px -apple-system,sans-serif;background:var(--field);color:var(--text)}
 .pill.on{background:var(--red);color:#fff}.pill.del{color:var(--red)}.pill.main{background:var(--c1);color:#fff;flex:1}
@@ -653,7 +790,7 @@ function render(){
   const v=view(data,key),[c0,c1]=pal(v.tint);
   root.style.setProperty('--c0',c0);root.style.setProperty('--c1',c1);
   $('hb').textContent=ico(v.glyph);$('title').textContent=v.title;
-  $('sub').textContent=[v.urgent?'⚡ '+v.urgent+' срочно':'',v.total?v.total+' '+plural(v.total):'пусто'].filter(Boolean).join(' · ');
+  $('sub').textContent=[v.total?v.total+' '+plural(v.total):'пусто',v.urgent?'🔥 '+v.urgent+' горят':''].filter(Boolean).join(' · ');
   const views=[['все','Все','checklist','blue'],['сводка','Сводка','calendar','purple'],['сегодня','Сегодня','sun','orange'],['срочные','Срочное','flame','red']]
     .concat(lists().map(l=>[l.name,l.name,l.glyph,l.tint]));
   const open=data.notes.filter(n=>!n.done);
@@ -661,8 +798,13 @@ function render(){
     return '<button class="chip'+(norm(k)===norm(v.key)?' on':'')+'" data-k="'+esc(k)+'" style="--cc:'+pal(t)[1]+'"><i>'+ico(g)+'</i>'+esc(label)+(cnt?' <b>'+cnt+'</b>':'')+'</button>';}).join('');
   const items=v.items.concat(v.rest||[]);
   let h='';
-  if(v.timeline&&v.items.length)h+='<div class="sec"><span>Со сроком</span></div>';
-  v.items.forEach(it=>h+=card(it,false,v));
+  if(v.timeline){if(v.items.length)h+='<div class="sec"><span>Со сроком</span></div>';v.items.forEach(it=>h+=card(it,false,v));}
+  else{
+    const now=Date.now(),tm=dayStart()+DAY,g=[['Срочно','hot',[]],['Сегодня','today',[]],['Дальше','',[]]];
+    v.items.forEach(it=>{const n=it.note;(n.urgent||(n.remindAt&&n.remindAt<now)?g[0]:n.remindAt&&n.remindAt<tm?g[1]:g[2])[2].push(it);});
+    const many=g.filter(x=>x[2].length).length>1;
+    g.forEach(([name,cls,arr])=>{if(!arr.length)return;if(many)h+='<div class="sec '+cls+'"><span>'+name+' · '+arr.length+'</span></div>';arr.forEach(it=>h+=card(it,false,v));});
+  }
   if(v.timeline&&v.rest&&v.rest.length){h+='<div class="sec"><span>Без срока</span></div>';v.rest.forEach(it=>h+=card(it,false,v));}
   if(!items.length)h+='<div class="empty">'+(v.timeline?'Дел нет':'Всё сделано ✓')+'</div>';
   const done=doneFor(data,v);
@@ -678,7 +820,8 @@ function card({note,list},done,v){
   const late=!done&&note.remindAt&&note.remindAt<Date.now(),d=when(note.remindAt,true);
   return '<div class="item'+(done?' done':'')+(note.urgent&&!done?' urgent':'')+'" data-id="'+note.id+'" style="--cc:'+pal(list.tint)[1]+'">'+
     '<button class="chk" aria-label="Готово"></button><div class="body"><div class="t">'+(note.urgent&&!done?'⚡ ':'')+esc(note.title||note.text||'Без названия')+'</div>'+
-    '<div class="s">'+(d?'<span class="d'+(late?' late':'')+'">'+esc(d)+'</span>':'')+(v.listName?'':'<span class="dot"></span>'+esc(list.name))+'</div></div><button class="more">⋯</button></div>';
+    (note.title&&note.text?'<div class="x">'+esc(note.text)+'</div>':'')+
+    '<div class="s">'+(d?'<span class="d'+(late?' late':'')+'">'+esc(d)+'</span>':'')+(v.listName?'':'<span class="dot"></span>'+esc(list.name))+(note.pc?'<span>📷 '+note.pc+'</span>':'')+'</div></div><button class="more">⋯</button></div>';
 }
 
 document.addEventListener('click',e=>{
@@ -712,7 +855,10 @@ const toLocal=ms=>{if(!ms)return'';const d=new Date(ms);return d.getFullYear()+'
 function editSheet(id){
   const n=find(id);if(!n)return;let urg=!!n.urgent;
   ov.className='show';
-  ov.innerHTML='<div class="sheet"><textarea id="et">'+esc(n.title||n.text||'')+'</textarea>'+
+  const two=!!(n.title&&n.text)||!!n.title;
+  ov.innerHTML='<div class="sheet"><textarea id="et" rows="2">'+esc(n.title||n.text||'')+'</textarea>'+
+    (two?'<textarea id="eb" class="sm" placeholder="Подробности (необязательно)">'+esc(n.title?n.text||'':'')+'</textarea>':'')+
+    '<select id="el" class="mv">'+lists().map(l=>'<option value="'+l.id+'"'+(l.id===n.listId?' selected':'')+'>'+ico(l.glyph)+' '+esc(l.name)+'</option>').join('')+'</select>'+
     '<div class="row three"><button class="pill'+(urg?' on':'')+'" id="eu">⚡ Срочно</button>'+
     '<label class="pill date"><span id="edl"></span><input type="datetime-local" id="ed" value="'+toLocal(n.remindAt)+'"></label>'+
     '<button class="pill" id="en">'+(n.done?'↩︎ Вернуть':'✓ Сделано')+'</button></div>'+
@@ -726,6 +872,8 @@ function editSheet(id){
   $('es').onclick=()=>{
     const t=$('et').value.trim(),dv=$('ed').value,when2=dv?new Date(dv).getTime():null;
     if(t&&t!==(n.title||n.text||'')){touch(id,x=>{if(x.title||!x.text)x.title=t;else x.text=t;});send({t:'edit',id,title:t});}
+    const eb=$('eb');if(eb&&n.title&&eb.value.trim()!==(n.text||'').trim()){const b=eb.value.trim();touch(id,x=>x.text=b);send({t:'body',id,v:b});}
+    const nl=$('el').value;if(nl&&nl!==n.listId){touch(id,x=>x.listId=nl);send({t:'move',id,v:nl});const l=data.lists.find(x=>x.id===nl);toast('Перенёс в «'+(l?l.name:'')+'»');}
     if(urg!==!!n.urgent){touch(id,x=>x.urgent=urg);send({t:'urgent',id,v:urg});}
     if((when2||null)!==(n.remindAt||null)){touch(id,x=>x.remindAt=when2);send({t:'date',id,v:when2});}
     close();render();
@@ -762,11 +910,13 @@ function applyAction(d, a) {
   else if (a.t === 'urgent') x.urgent = !!a.v;
   else if (a.t === 'date') x.remindAt = a.v || null;
   else if (a.t === 'edit') { if (x.title || !x.text) x.title = a.title; else x.text = a.title; }
+  else if (a.t === 'body') { if (!x.title) return false; x.text = String(a.v || ''); }
+  else if (a.t === 'move') { if (!alive(d, d.lists).some(l => l.id === a.v)) throw new Error('нет такого списка'); x.listId = a.v; }
   else return false;
   x.updatedAt = now;
 }
 const MSG = { add: 'Блокнот: записано из виджета', done: 'Блокнот: отмечено из виджета', urgent: 'Блокнот: срочность из виджета',
-  date: 'Блокнот: срок из виджета', edit: 'Блокнот: правка из виджета', del: 'Блокнот: удалено из виджета' };
+  date: 'Блокнот: срок из виджета', edit: 'Блокнот: правка из виджета', body: 'Блокнот: подробности из виджета', move: 'Блокнот: перенос из виджета', del: 'Блокнот: удалено из виджета' };
 
 const sleep = ms => new Promise(r => Timer.schedule(ms, false, r));
 async function showApp(token, param, taskId) {
