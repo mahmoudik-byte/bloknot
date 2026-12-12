@@ -1,4 +1,6 @@
-// Блокнот · виджет для Scriptable (iPhone), версия 2 · 12.12.2026
+// Блокнот · виджет для Scriptable (iPhone), версия 2.1 · 12.12.2026
+// Оформление как в Блокноте: Цветные плитки, Наклейки, Дудл, Стекло; светлая/тёмная (меню скрипта → «Оформление»).
+// Нажатия открывают сам скрипт в Scriptable: список с галочками, «⋯» — срочно/изменить/удалить.
 // Данные — тот же файл, что синхронизирует Блокнот: github.com/mahmoudik-byte/dela → data/bloknot.json.
 // Ключ GitHub — только в «Связке ключей» телефона (Keychain), в скрипте его нет.
 //
@@ -13,24 +15,68 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.0';
+const VERSION = '2.1';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
 
-const dyn = (l, d) => Color.dynamic(new Color(l), new Color(d));
-const C = {
-  bg: dyn('#f2f4f8', '#16181d'),
-  text: dyn('#24272c', '#eef0f4'),
-  muted: dyn('#6b7584', '#9aa6b5'),
-  faint: dyn('#9aa3af', '#5f6875'),
-  red: dyn('#d93636', '#ff8a8a'),
-  line: dyn('#e3e7ee', '#272b33'),
-  chip: dyn('#ffffff', '#22262d'),
-};
-// цвета и значки — те же, что у плиток Блокнота (PALETTE / WICONS)
-const PALETTE = { red: '#d93636', orange: '#d97f00', yellow: '#d9a800', green: '#3f9c2a', teal: '#009985',
-  blue: '#1690c9', navy: '#3654ad', purple: '#a865d6', pink: '#d9608f', gray: '#6b7882' };
+// цвета списков — те же, что у плиток Блокнота (PALETTE: светлый, насыщенный)
+const PAL = { red: ['#ff6b6b', '#d93636'], orange: ['#ffa94d', '#d97f00'], yellow: ['#ffd43b', '#d9a800'], green: ['#69db7c', '#3f9c2a'],
+  teal: ['#38d9a9', '#009985'], blue: ['#4dabf7', '#1690c9'], navy: ['#748ffc', '#3654ad'], purple: ['#cc8bf5', '#a865d6'],
+  pink: ['#f78fb8', '#d9608f'], gray: ['#a3aeb8', '#6b7882'] };
+const PALETTE = Object.fromEntries(Object.entries(PAL).map(([k, v]) => [k, v[1]]));
+const THEMES = { solid: 'Цветные плитки', sticker: 'Наклейки', doodle: 'Дудл', glass: 'Стекло' };
+const LIGHTS = { auto: 'Как на телефоне', light: 'Светлая', dark: 'Тёмная' };
+const LOOK_KEY = 'bloknot-widget-look';
+function readLook() {
+  try { const l = JSON.parse(Keychain.get(LOOK_KEY)); return { theme: THEMES[l.theme] ? l.theme : 'solid', mode: LIGHTS[l.mode] ? l.mode : 'auto' }; }
+  catch (e) { return { theme: 'solid', mode: 'auto' }; }
+}
+function mix(a, b, t) {
+  const p = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)), x = p(a), y = p(b);
+  return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join('');
+}
+// C — цвета текущего рисунка, задаются look(tint) под стиль и цвет вида
+let C = {};
+function look(tint) {
+  const { theme, mode } = readLook();
+  const [c0, c1] = PAL[tint] || PAL.blue;
+  const col = (l, la, d, da) => mode === 'light' ? new Color(l, la) : mode === 'dark' ? new Color(d, da)
+    : Color.dynamic(new Color(l, la), new Color(d, da));
+  const one = (l, d) => col(l, 1, d, 1);
+  if (theme === 'solid') C = {
+    bg: [one(c0, mix(c1, '#000000', 0.35)), one(c1, mix(c1, '#000000', 0.62))],
+    text: one('#ffffff', '#ffffff'), muted: col('#ffffff', 0.82, '#ffffff', 0.75), faint: col('#ffffff', 0.62, '#ffffff', 0.5),
+    red: one('#fff3bf', '#ffe066'), date: one('#ffffff', '#ffffff'), chip: col('#ffffff', 0.22, '#ffffff', 0.14),
+    badgeBg: () => col('#ffffff', 0.95, '#ffffff', 0.9), badgeFg: t => new Color(PALETTE[t] || c1), accent: one('#ffffff', '#ffffff') };
+  else if (theme === 'sticker') C = {
+    bg: one(mix(c0, '#ffffff', 0.8), mix(c1, '#22252c', 0.8)),
+    text: one('#2f3237', '#eef0f4'), muted: one(mix(c1, '#2f3237', 0.55), mix(c0, '#eef0f4', 0.55)), faint: one('#8a9099', '#7d8591'),
+    red: one('#d93636', '#ff8a8a'), date: one(c1, c0), chip: col('#ffffff', 0.7, '#ffffff', 0.08),
+    badgeBg: t => new Color(PALETTE[t] || c1), badgeFg: () => Color.white(), accent: one(c1, c0) };
+  else if (theme === 'doodle') C = {
+    bg: one(mix('#fffdf7', '#c9b98f', 0.12), '#141a26'),
+    text: one('#2b2733', '#f1f4fa'), muted: one('#6d6475', '#a9b3c4'), faint: one('#a59d8b', '#68738a'),
+    red: one('#c92a2a', '#ff8a8a'), date: one(c1, c0), chip: one('#fffdf7', '#222b3b'),
+    badgeBg: t => one(mix((PAL[t] || PAL.blue)[0], '#fffdf7', 0.55), mix((PAL[t] || PAL.blue)[1], '#222b3b', 0.45)),
+    badgeFg: t => one((PAL[t] || PAL.blue)[1], '#ffffff'), accent: one(c1, c0) };
+  else C = {
+    bg: [one(mix(c0, '#ffffff', 0.4), mix(c1, '#16181d', 0.5)), one(mix(c0, '#ffffff', 0.12), mix(c1, '#16181d', 0.78))],
+    text: one('#1f2a37', '#ffffff'), muted: col('#1f2a37', 0.7, '#ffffff', 0.75), faint: col('#1f2a37', 0.5, '#ffffff', 0.5),
+    red: one('#c92a2a', '#ffb3b3'), date: one(mix(c1, '#1f2a37', 0.35), '#ffffff'), chip: col('#ffffff', 0.5, '#ffffff', 0.12),
+    badgeBg: t => new Color(PALETTE[t] || c1), badgeFg: () => Color.white(), accent: one(c1, '#ffffff') };
+  C.theme = theme;
+  return C;
+}
+function paint(w) {
+  if (Array.isArray(C.bg)) {
+    const g = new LinearGradient();
+    g.colors = C.bg; g.locations = [0, 1]; g.startPoint = new Point(0, 0); g.endPoint = new Point(1, 1);
+    w.backgroundGradient = g;
+  } else w.backgroundColor = C.bg;
+}
+const RUN = 'scriptable:///run/' + encodeURIComponent(Script.name());
+const openUrl = param => RUN + '?open=' + encodeURIComponent(param || 'все');
 const SF = { heart: 'heart.fill', medkit: 'cross.case.fill', cross: 'cross.fill', crosscircle: 'cross.circle.fill',
   shield: 'shield.fill', pill: 'pills.fill', syringe: 'syringe.fill', thermo: 'thermometer.medium',
   checklist: 'checklist', checkcircle: 'checkmark.circle.fill', note: 'note.text', briefcase: 'briefcase.fill',
@@ -132,12 +178,12 @@ function view(data, param) {
     const dated = open.filter(n => n.remindAt).sort((a, b) => a.remindAt - b.remindAt);
     const undated = open.filter(n => !n.remindAt && byId.get(n.listId).type === 'check')
       .sort((a, b) => Number(!!b.urgent) - Number(!!a.urgent) || (b.createdAt || 0) - (a.createdAt || 0));
-    return { title: 'Сводка', glyph: 'calendar', tint: 'purple', url: APP + '?summary=1', items: wrap(dated), rest: wrap(undated),
+    return { key: 'сводка', title: 'Сводка', glyph: 'calendar', tint: 'purple', url: APP + '?summary=1', items: wrap(dated), rest: wrap(undated),
       total: dated.length + undated.length, urgent: urgentCount(open), timeline: true, chips: chipsFor(lists, open) };
   }
   if (p === 'сегодня' || p === 'срочные') {
     const pick = open.filter(n => p === 'срочные' ? n.urgent : hot(n, tomorrow)).sort(hotSort);
-    return { title: p === 'срочные' ? 'Срочное' : 'Сегодня', glyph: p === 'срочные' ? 'flame' : 'sun', tint: p === 'срочные' ? 'red' : 'orange',
+    return { key: p, title: p === 'срочные' ? 'Срочное' : 'Сегодня', glyph: p === 'срочные' ? 'flame' : 'sun', tint: p === 'срочные' ? 'red' : 'orange',
       url: APP + '?widget=' + encodeURIComponent(p), items: wrap(pick), total: pick.length, urgent: urgentCount(pick), mixed: true };
   }
   const one = p && p !== 'все' && (lists.find(l => norm(l.name) === p) || lists.find(l => norm(l.name).startsWith(p)));
@@ -145,14 +191,14 @@ function view(data, param) {
     const mine = open.filter(n => n.listId === one.id);
     const first = mine.filter(n => hot(n, tomorrow)).sort(hotSort);
     const rest = summaryOrder(mine.filter(n => !hot(n, tomorrow)));
-    return { title: one.name, glyph: one.glyph, tint: one.tint, url: APP + '?list=' + encodeURIComponent(one.id), listName: one.name,
+    return { key: one.name, title: one.name, glyph: one.glyph, tint: one.tint, url: APP + '?list=' + encodeURIComponent(one.id), listName: one.name,
       items: wrap([...first, ...rest]), total: mine.length, urgent: first.length };
   }
   // общий: дела из списков-задач + срочное/со сроком из любых списков
   const pool = open.filter(n => byId.get(n.listId).type === 'check' || n.urgent || n.remindAt);
   const first = pool.filter(n => hot(n, tomorrow)).sort(hotSort);
   const rest = pool.filter(n => !hot(n, tomorrow)).sort((a, b) => (a.remindAt || 9e15) - (b.remindAt || 9e15) || (b.createdAt || 0) - (a.createdAt || 0));
-  return { title: 'Блокнот', glyph: 'checklist', tint: 'blue', url: APP, items: wrap([...first, ...rest]), total: pool.length, urgent: first.length, mixed: true,
+  return { key: 'все', title: 'Блокнот', glyph: 'checklist', tint: 'blue', url: APP, items: wrap([...first, ...rest]), total: pool.length, urgent: first.length, mixed: true,
     chips: chipsFor(lists, open) };
 }
 // плашки списков-задач для большого виджета: значок, название, сколько открыто
@@ -181,12 +227,12 @@ function badge(stack, glyph, tint, size) {
   const box = stack.addStack();
   box.size = new Size(size, size);
   box.cornerRadius = Math.round(size * 0.3);
-  box.backgroundColor = new Color(PALETTE[tint] || PALETTE.blue);
+  box.backgroundColor = C.badgeBg(tint);
   box.centerAlignContent();
   const sym = SFSymbol.named(SF[glyph] || 'circle.fill') || SFSymbol.named('circle.fill');
   sym.applyFont(Font.semiboldSystemFont(size * 0.55));
   const img = box.addImage(sym.image);
-  img.tintColor = Color.white();
+  img.tintColor = C.badgeFg(tint);
   img.imageSize = new Size(size * 0.6, size * 0.6);
   return box;
 }
@@ -211,7 +257,7 @@ function header(w, v, family, stale) {
     const plus = h.addStack();
     plus.url = 'shortcuts://run-shortcut?name=' + encodeURIComponent(CAPTURE_SHORTCUT);
     const sym = SFSymbol.named('plus.circle.fill'); sym.applyFont(Font.semiboldSystemFont(24));
-    const img = plus.addImage(sym.image); img.tintColor = new Color(PALETTE[v.tint] || PALETTE.blue); img.imageSize = new Size(26, 26);
+    const img = plus.addImage(sym.image); img.tintColor = C.accent; img.imageSize = new Size(26, 26);
   }
 }
 function plural(n) {
@@ -226,12 +272,12 @@ function chips(w, list) {
     const c = st.addStack();
     c.centerAlignContent();
     c.backgroundColor = C.chip; c.cornerRadius = 10; c.setPadding(5, 6, 5, 8);
-    c.url = APP + '?list=' + encodeURIComponent(l.id);
+    c.url = openUrl(l.name);
     badge(c, l.glyph, l.tint, 16);
     c.addSpacer(5);
     txt(c, l.name, Font.semiboldSystemFont(11.5), C.text);
     c.addSpacer(4);
-    txt(c, String(count), Font.boldSystemFont(11.5), count ? new Color(PALETTE[l.tint] || PALETTE.blue) : C.faint);
+    txt(c, String(count), Font.boldSystemFont(11.5), count ? (C.theme === 'solid' ? C.text : new Color(PALETTE[l.tint] || PALETTE.blue)) : C.faint);
   }
   st.addSpacer();
 }
@@ -241,10 +287,10 @@ function row(w, item, v, family) {
   const today = dayStart(), late = note.remindAt && note.remindAt < Date.now();
   const r = w.addStack();
   r.centerAlignContent();
-  r.url = APP + '?task=' + encodeURIComponent(note.id);
+  r.url = RUN + '?task=' + encodeURIComponent(note.id) + '&open=' + encodeURIComponent(v.key);
   if (family === 'small') {
     const dot = r.addStack(); dot.size = new Size(6, 6); dot.cornerRadius = 3;
-    dot.backgroundColor = note.urgent || late ? C.red : new Color(PALETTE[list.tint] || PALETTE.blue);
+    dot.backgroundColor = note.urgent || late ? C.red : (C.theme === 'solid' ? C.text : new Color(PALETTE[list.tint] || PALETTE.blue));
     r.addSpacer(6);
     txt(r, note.title || note.text || 'Без названия', Font.mediumSystemFont(12.5), C.text);
     r.addSpacer();
@@ -253,12 +299,12 @@ function row(w, item, v, family) {
   if (v.mixed || v.timeline) badge(r, list.glyph, list.tint, 17);
   else {
     const dot = r.addStack(); dot.size = new Size(8, 8); dot.cornerRadius = 4;
-    dot.borderWidth = 1.5; dot.borderColor = new Color(PALETTE[list.tint] || PALETTE.blue);
+    dot.borderWidth = 1.5; dot.borderColor = C.theme === 'solid' ? C.text : new Color(PALETTE[list.tint] || PALETTE.blue);
   }
   r.addSpacer(8);
   // срок — слева от названия: короткий, не обрезается; обрезается длинное название
   const label = when(note.remindAt, true);
-  if (label) { txt(r, label, Font.semiboldSystemFont(11.5), late ? C.red : new Color(PALETTE.purple)); r.addSpacer(5); }
+  if (label) { txt(r, label, Font.semiboldSystemFont(11.5), late ? C.red : C.date); r.addSpacer(5); }
   if (note.urgent) { txt(r, '⚡', Font.systemFont(11), C.red); r.addSpacer(2); }
   txt(r, note.title || note.text || 'Без названия', Font.mediumSystemFont(13.5), C.text);
   r.addSpacer();
@@ -266,7 +312,7 @@ function row(w, item, v, family) {
 
 async function bigWidget(token, param, family) {
   const w = new ListWidget();
-  w.backgroundColor = C.bg;
+  look('blue'); paint(w);
   w.setPadding(12, 14, 10, 14);
   w.refreshAfterDate = new Date(Date.now() + 10 * 60 * 1000);
   let data = null, stale = false, err = '';
@@ -275,14 +321,15 @@ async function bigWidget(token, param, family) {
     catch (e) { const c = readCache(); if (c) { data = c.data; stale = true; } else err = e.message; }
   } else err = 'Открой скрипт «Блокнот» в Scriptable и вставь ключ';
   if (!data) {
-    w.url = APP;
+    w.url = openUrl('все');
     txt(w, 'Блокнот', Font.boldRoundedSystemFont(16), C.text);
     w.addSpacer(6);
     txt(w, err, Font.systemFont(12), C.red, 4);
     return w;
   }
   const v = view(data, param);
-  w.url = v.url;
+  look(v.tint); paint(w);
+  v.url = openUrl(v.key); w.url = v.url;
   header(w, v, family, stale);
   let max = family === 'small' ? 4 : family === 'medium' ? 4 : 11;
   w.addSpacer(family === 'small' ? 7 : 9);
@@ -320,7 +367,7 @@ async function lockWidget(token, param, family) {
     const n = t(v ? (v.urgent ? '⚡' + v.urgent : String(v.total)) : '…', Font.semiboldSystemFont(11)); n.centerAlignText();
     return w;
   }
-  w.url = v ? v.url : APP;
+  w.url = openUrl(v ? v.key : 'все');
   if (family === 'accessoryInline') { t(v ? (v.urgent ? '⚡' + v.urgent + ' · ' : '') + v.total + ' ' + plural(v.total) : 'Блокнот', Font.systemFont(12)); return w; }
   if (!v) { t('Блокнот', Font.boldSystemFont(13)); t('нет данных', Font.systemFont(12)); return w; }
   t((v.urgent ? '⚡ ' + v.urgent + ' срочно · ' : '') + v.total + ' ' + plural(v.total), Font.boldSystemFont(13));
@@ -397,6 +444,123 @@ async function sayInApp(token, forced) {
   }
 }
 
+// ---------- окно в Scriptable: список с галочками ----------
+async function tell(title, message) { const a = new Alert(); a.title = title; a.message = message || ''; a.addAction('Ок'); await a.present(); }
+async function sure(title, message, yes) {
+  const a = new Alert(); a.title = title; a.message = message; a.addCancelAction('Отмена'); a.addDestructiveAction(yes);
+  return (await a.present()) === 0;
+}
+function doneFor(data, v) {
+  const lists = alive(data, data.lists), byId = new Map(lists.map(l => [l.id, l]));
+  const one = v.listName && lists.find(l => l.name === v.listName);
+  return alive(data, data.notes).filter(n => n.done && byId.has(n.listId) && (one ? n.listId === one.id : byId.get(n.listId).type === 'check'))
+    .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 8).map(note => ({ note, list: byId.get(note.listId) }));
+}
+async function showApp(token, param, taskId) {
+  let data = (await load(token)).data, key = param || 'все', queue = Promise.resolve();
+  const table = new UITable();
+  table.showSeparators = true;
+  // правка: сразу на экране, потом в GitHub по очереди; не сохранилось — вернуть как было
+  const change = (local, remote, message) => {
+    const backup = JSON.stringify(data);
+    local(data); draw();
+    queue = queue.then(() => update(token, remote, message)).catch(async e => {
+      data = JSON.parse(backup); draw(); await tell('Не сохранилось', e.message);
+    });
+  };
+  const find = (d, id) => d.notes.find(x => x.id === id);
+  const setDone = (id, done) => {
+    const f = d => { const x = find(d, id); if (!x) return false; x.done = done; x.updatedAt = Date.now(); };
+    change(f, f, done ? 'Блокнот: выполнено из виджета' : 'Блокнот: снова в деле');
+  };
+  async function menu(note) {
+    const a = new Alert();
+    a.title = note.title || note.text || 'Дело';
+    a.addAction(note.done ? '↩︎ Не выполнено' : '✓ Выполнено');
+    a.addAction(note.urgent ? 'Снять «Срочно»' : '⚡ Срочно');
+    a.addAction('✎ Изменить текст');
+    a.addDestructiveAction('Удалить');
+    a.addCancelAction('Отмена');
+    const ch = await a.presentSheet();
+    if (ch === 0) setDone(note.id, !note.done);
+    if (ch === 1) { const val = !note.urgent; const f = d => { const x = find(d, note.id); if (!x) return false; x.urgent = val; x.updatedAt = Date.now(); }; change(f, f, 'Блокнот: срочность из виджета'); }
+    if (ch === 2) {
+      const e = new Alert(); e.title = 'Изменить'; e.addTextField('Текст', note.title || note.text || ''); e.addAction('Сохранить'); e.addCancelAction('Отмена');
+      if (await e.present() === 0) {
+        const t = e.textFieldValue(0).trim();
+        if (t) { const f = d => { const x = find(d, note.id); if (!x) return false; if (x.title) x.title = t; else x.text = t; x.updatedAt = Date.now(); }; change(f, f, 'Блокнот: правка из виджета'); }
+      }
+    }
+    if (ch === 3 && await sure('Удалить это дело?', (note.title || note.text || '') + '\n\nОтменить будет нельзя.', 'Да, удалить')) {
+      const f = d => { d.notes = d.notes.filter(x => x.id !== note.id); (d.deleted = d.deleted || []).push({ id: note.id, at: Date.now() }); };
+      change(f, f, 'Блокнот: удалено из виджета');
+    }
+  }
+  async function pickView() {
+    const lists = alive(data, data.lists).filter(l => l.type === 'check').sort((a, b) => (a.order || 0) - (b.order || 0));
+    const keys = ['все', 'сводка', 'сегодня', 'срочные', ...lists.map(l => l.name)];
+    const a = new Alert(); a.title = 'Что показать';
+    for (const k of ['Все дела', 'Сводка по датам', 'Сегодня', 'Срочное', ...lists.map(l => l.name)]) a.addAction(k);
+    a.addCancelAction('Отмена');
+    const ch = await a.presentSheet();
+    if (ch >= 0) { key = keys[ch]; draw(); }
+  }
+  function itemRow(item, done) {
+    const { note, list } = item;
+    const r = new UITableRow(); r.height = 56; r.dismissOnSelect = false;
+    const b = r.addButton(done ? '✅' : '⚪️'); b.widthWeight = 12; b.centerAligned(); b.onTap = () => setDone(note.id, !done);
+    const late = !done && note.remindAt && note.remindAt < Date.now();
+    const sub = [when(note.remindAt), list.name].filter(Boolean).join(' · ');
+    const t = r.addText((note.urgent && !done ? '⚡ ' : '') + (note.title || note.text || 'Без названия'), sub);
+    t.widthWeight = 76; t.titleFont = Font.mediumSystemFont(16); t.subtitleFont = Font.systemFont(12);
+    t.titleColor = done ? Color.gray() : Color.dynamic(new Color('#24272c'), new Color('#eef0f4'));
+    t.subtitleColor = late ? new Color('#d93636') : Color.gray();
+    const m = r.addButton('⋯'); m.widthWeight = 12; m.centerAligned(); m.onTap = () => menu(note);
+    r.onSelect = () => menu(note);
+    table.addRow(r);
+  }
+  function draw() {
+    table.removeAllRows();
+    const v = view(data, key);
+    const [c0, c1] = PAL[v.tint] || PAL.blue;
+    const h = new UITableRow(); h.isHeader = true; h.height = 74; h.backgroundColor = new Color(readLook().theme === 'solid' ? c1 : mix(c0, '#ffffff', 0.55));
+    const ht = h.addText(v.title, [v.urgent ? '⚡ ' + v.urgent + ' срочно' : '', v.total + ' ' + plural(v.total)].filter(Boolean).join(' · '));
+    ht.titleFont = Font.boldRoundedSystemFont(24); ht.subtitleFont = Font.mediumSystemFont(13);
+    const onHead = readLook().theme === 'solid' ? Color.white() : new Color('#1f2a37');
+    ht.titleColor = onHead; ht.subtitleColor = onHead;
+    table.addRow(h);
+    const bar = new UITableRow(); bar.height = 50;
+    const say = bar.addButton('🎤 Записать'); say.onTap = async () => { await sayInApp(token, v.listName || ''); data = (await load(token)).data; draw(); };
+    const views = bar.addButton('☰ Вид'); views.onTap = pickView;
+    const re = bar.addButton('↻ Обновить'); re.onTap = async () => { try { data = (await load(token)).data; draw(); } catch (e) { await tell('Нет связи', e.message); } };
+    table.addRow(bar);
+    const open = [...v.items, ...(v.rest || [])];
+    if (!open.length) { const e = new UITableRow(); e.addText('Всё сделано ✓').titleColor = Color.gray(); table.addRow(e); }
+    for (const item of open) itemRow(item, false);
+    const done = doneFor(data, v);
+    if (done.length) {
+      const dh = new UITableRow(); dh.height = 36; const dt = dh.addText('СДЕЛАНО'); dt.titleFont = Font.semiboldSystemFont(12); dt.titleColor = Color.gray(); table.addRow(dh);
+      for (const item of done) itemRow(item, true);
+    }
+    table.reload();
+  }
+  draw();
+  if (taskId) { const n = find(data, taskId); if (n) await menu(n); }
+  await table.present(true);
+  await queue;
+}
+async function chooseLook(token) {
+  const cur = readLook();
+  const a = new Alert(); a.title = 'Оформление виджета'; a.message = 'Как в Блокноте: ⋮ → Оформление.';
+  const tk = Object.keys(THEMES); for (const k of tk) a.addAction((cur.theme === k ? '✓ ' : '') + THEMES[k]); a.addCancelAction('Отмена');
+  const t = await a.presentSheet(); if (t === -1) return;
+  const b = new Alert(); b.title = 'Светлая или тёмная';
+  const mk = Object.keys(LIGHTS); for (const k of mk) b.addAction((cur.mode === k ? '✓ ' : '') + LIGHTS[k]); b.addCancelAction('Отмена');
+  const m = await b.presentSheet();
+  Keychain.set(LOOK_KEY, JSON.stringify({ theme: tk[t], mode: m === -1 ? cur.mode : mk[m] }));
+  await (await bigWidget(token, '', 'large')).presentLarge();
+}
+
 // ---------- запуск ----------
 const q = args.queryParameters || {};
 const param = args.widgetParameter || '';
@@ -423,17 +587,19 @@ if (config.runsInWidget) {
     if (q.say) await sayInApp(token, q.list || '');
     else if (q.add) {
       const s = await addNote(token, parseSpeech(q.add), 'Блокнот: с экрана блокировки', q.list || '');
-      const a = new Alert(); a.title = 'Записал ✓'; a.message = s.list + '\n' + s.text; a.addAction('Ок'); await a.present();
+      await tell('Записал ✓', s.list + '\n' + s.text);
+    } else if (q.open || q.task) {
+      try { await showApp(token, q.open || 'все', q.task || ''); } catch (e) { await tell('Не загрузилось', e.message); }
     } else {
       const m = new Alert();
       m.title = 'Блокнот · виджет ' + VERSION;
-      m.message = 'Ключ сохранён. Добавь виджет Scriptable на экран и выбери скрипт «' + Script.name() + '».';
-      m.addAction('Показать большой'); m.addAction('Показать средний'); m.addAction('Сводка'); m.addAction('Записать голосом');
+      m.message = 'Ключ сохранён. Оформление: ' + THEMES[readLook().theme] + ', ' + LIGHTS[readLook().mode].toLowerCase() + '.';
+      m.addAction('Открыть дела'); m.addAction('Оформление виджета'); m.addAction('Показать большой виджет'); m.addAction('Записать голосом');
       m.addDestructiveAction('Заменить ключ'); m.addCancelAction('Готово');
       const ch = await m.present();
-      if (ch === 0) await (await bigWidget(token, '', 'large')).presentLarge();
-      if (ch === 1) await (await bigWidget(token, '', 'medium')).presentMedium();
-      if (ch === 2) await (await bigWidget(token, 'сводка', 'large')).presentLarge();
+      if (ch === 0) await showApp(token, 'все', '');
+      if (ch === 1) await chooseLook(token);
+      if (ch === 2) await (await bigWidget(token, '', 'large')).presentLarge();
       if (ch === 3) await sayInApp(token, '');
       if (ch === 4) { Keychain.remove(KEY); await getToken(true); }
     }
