@@ -1,4 +1,4 @@
-// Блокнот · виджет для Scriptable (iPhone), версия 2.4 · 12.12.2026
+// Блокнот · виджет для Scriptable (iPhone), версия 2.5 · 12.12.2026
 // Оформление как в Блокноте: Цветные плитки, Наклейки, Дудл, Стекло; светлая/тёмная (меню скрипта → «Оформление»).
 // Нажатия открывают сам скрипт в Scriptable: страница в стиле Блокнота — разделы, галочки, «Новое дело…»,
 // правка текста, срок, срочно, удаление с подтверждением.
@@ -12,12 +12,14 @@
 //   срочные       — только срочные
 //   <название>    — один список, например: Работа, Покупки
 // Поле пустое — показывается выбранное в меню скрипта → «Что показывает виджет» (выбор из списка, без набора).
+// Стопка без набора: меню → «Стопка виджетов» делает копии скрипта «Блокнот · Работа», «Блокнот · Сводка»…
+// Копия показывает то, что в её имени; в настройке виджета её выбирают в строке Script (это список).
 // Несколько виджетов с разными параметрами кладутся стопкой и листаются вверх-вниз.
 //
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.4';
+const VERSION = '2.5';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -32,6 +34,20 @@ const LIGHTS = { auto: 'Как на телефоне', light: 'Светлая', 
 const LOOK_KEY = 'bloknot-widget-look', VIEW_KEY = 'bloknot-widget-view';
 // что показывать виджетам с пустым Parameter (выбор в меню скрипта)
 function readView() { try { return Keychain.contains(VIEW_KEY) ? Keychain.get(VIEW_KEY) : ''; } catch (e) { return ''; } }
+// копии для стопки: «Блокнот · <что показать>»
+const STACK_PREFIX = 'Блокнот · ';
+const STACK_SPECIAL = { 'все дела': 'все', 'сводка': 'сводка', 'сегодня': 'сегодня', 'срочное': 'срочные' };
+function nameView() {
+  const n = Script.name();
+  if (!n.startsWith(STACK_PREFIX)) return '';
+  const rest = n.slice(STACK_PREFIX.length).trim();
+  return STACK_SPECIAL[rest.toLowerCase().replace(/ё/g, 'е')] || rest;
+}
+function scriptsFm() { return FileManager.iCloud().fileExists(module.filename) ? FileManager.iCloud() : FileManager.local(); }
+function stackFiles() {
+  const f = scriptsFm(), dir = f.documentsDirectory();
+  return f.listContents(dir).filter(x => x.startsWith(STACK_PREFIX) && x.endsWith('.js')).map(x => f.joinPath(dir, x));
+}
 function readLook() {
   try { const l = JSON.parse(Keychain.get(LOOK_KEY)); return { theme: THEMES[l.theme] ? l.theme : 'solid', mode: LIGHTS[l.mode] ? l.mode : 'auto' }; }
   catch (e) { return { theme: 'solid', mode: 'auto' }; }
@@ -501,9 +517,11 @@ async function selfUpdate() {
   const v = (code.match(/const VERSION = '([^']+)'/) || [])[1];
   if (!v || !code.includes('Script.complete()')) return tell('Не обновилось', 'файл пришёл неполным — попробуй ещё раз');
   if (v === VERSION) return tell('Уже последняя версия', 'Блокнот · виджет ' + VERSION);
-  const f = FileManager.iCloud().fileExists(module.filename) ? FileManager.iCloud() : FileManager.local();
+  const f = scriptsFm();
   f.writeString(module.filename, code);
-  await tell('Обновлено ✓', 'Было ' + VERSION + ', стало ' + v + '. Виджеты обновятся сами.');
+  let copies = 0;
+  try { for (const p of stackFiles()) if (p !== module.filename) { f.writeString(p, code); copies++; } } catch (e) {}
+  await tell('Обновлено ✓', 'Было ' + VERSION + ', стало ' + v + (copies ? '. Копии для стопки тоже обновлены: ' + copies : '') + '. Виджеты обновятся сами.');
 }
 async function tell(title, message) { const a = new Alert(); a.title = title; a.message = message || ''; a.addAction('Ок'); await a.present(); }
 function doneFor(data, v) {
@@ -893,6 +911,29 @@ async function chooseView(token) {
     '\n\nСлово «' + k + '» скопировано. Чтобы только один виджет показывал другое: держи палец на виджете → «Изменить виджет» → Parameter → вставить.');
   await (await bigWidget(token, k, 'large')).presentLarge();
 }
+// стопка: по одной копии скрипта на каждый вид; выбирать их потом в строке Script настройки виджета
+async function makeStack(token) {
+  let data;
+  try { data = (await load(token)).data; } catch (e) { const c = readCache(); if (!c) return tell('Нет связи', e.message); data = c.data; }
+  const lists = alive(data, data.lists).sort((a, b) => (a.order || 0) - (b.order || 0));
+  const safe = s => String(s).replace(/[\/\\:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
+  const opts = ['Все дела', 'Сводка', 'Сегодня', 'Срочное', ...lists.map(l => safe(l.name))].filter(Boolean);
+  const f = scriptsFm(), dir = f.documentsDirectory(), code = f.readString(module.filename);
+  const made = [];
+  for (;;) {
+    const have = new Set(stackFiles().map(p => f.fileName(p, false)));
+    const a = new Alert(); a.title = 'Стопка виджетов';
+    a.message = 'Нажми, что добавить в стопку (✓ — уже есть, нажми ещё раз — убрать). Потом «Готово».';
+    for (const o of opts) a.addAction((have.has(STACK_PREFIX + o) ? '✓ ' : '') + o);
+    a.addCancelAction('Готово');
+    const ch = await a.presentSheet(); if (ch === -1) break;
+    const name = STACK_PREFIX + opts[ch], path = f.joinPath(dir, name + '.js');
+    if (have.has(name)) { if (await sure('Убрать «' + name + '»?', 'Виджет, который её показывает, станет пустым.', 'Убрать')) f.remove(path); }
+    else { f.writeString(path, code); made.push(name); }
+  }
+  if (made.length) await tell('Готово ✓', 'Сделано: ' + made.join(', ') + '.\n\nДальше на экране «Домой»: держи палец на пустом месте → Править → Добавить виджет → Scriptable → тот же размер. ' +
+    'Нажми на новый виджет → Script → выбери «' + made[0] + '». Parameter оставь пустым. Повтори для остальных и перетащи виджеты друг на друга — сложатся в стопку, листается вверх-вниз.');
+}
 async function chooseLook(token) {
   const cur = readLook();
   const a = new Alert(); a.title = 'Оформление виджета'; a.message = 'Как в Блокноте: ⋮ → Оформление.';
@@ -907,7 +948,7 @@ async function chooseLook(token) {
 
 // ---------- запуск ----------
 const q = args.queryParameters || {};
-const param = args.widgetParameter || readView();
+const param = args.widgetParameter || nameView() || readView();
 if (config.runsInWidget) {
   const token = await getToken(false);
   const fam = config.widgetFamily || 'medium';
@@ -942,6 +983,7 @@ if (config.runsInWidget) {
       const items = [
         ['Открыть дела', () => showApp(token, 'все', '')],
         ['Что показывает виджет', () => chooseView(token)],
+        ['Стопка виджетов', () => makeStack(token)],
         ['Оформление виджета', () => chooseLook(token)],
         ['Показать большой виджет', async () => (await bigWidget(token, readView(), 'large')).presentLarge()],
         ['Записать голосом', () => sayInApp(token, '')],
