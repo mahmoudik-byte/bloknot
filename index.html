@@ -603,8 +603,11 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 .summary-check{display:grid;place-items:center;min-width:44px;min-height:44px;cursor:pointer}
 .summary-check input{width:20px;height:20px;margin:0;accent-color:var(--accent)}
 .summary-task button{flex:1;min-width:0;min-height:44px;padding:8px 8px 8px 0;text-align:left;overflow-wrap:anywhere;color:var(--text)}
-.summary-task:has(input:checked) button{text-decoration:line-through;text-decoration-thickness:1px}
+.summary-task:has(input:checked) button:not(.summary-move){text-decoration:line-through;text-decoration-thickness:1px}
+.summary-task{transition:opacity .25s ease}
 .summary-task.done{opacity:.6}
+.summary-task.done button:not(.summary-move){text-decoration:line-through;text-decoration-thickness:1px}
+.summary-task.pop .summary-check input{animation:pop .36s ease-out}
 .summary-task .summary-move{flex:none;min-width:36px;min-height:44px;padding:0;text-align:center;color:var(--muted);font-size:18px}
 .summary-task .summary-move:disabled{opacity:.25}
 .voice-editor textarea,.voice-editor select{display:block;box-sizing:border-box;max-width:100%;width:100%;min-width:0;min-height:44px;padding:10px 12px;font:inherit;font-size:16px;line-height:1.35;color:var(--text);-webkit-text-fill-color:var(--text);background:var(--card);border:1px solid var(--border);border-radius:10px}
@@ -640,7 +643,7 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 
 <script>
 /* ---------- база ---------- */
-const APP_VER='4.4.4';
+const APP_VER='4.4.5';
 const DB_NAME='bloknot', DB_VER=1;
 let db;
 function openDB(){return new Promise((res,rej)=>{
@@ -1139,18 +1142,16 @@ async function renderTaskSummary(){
       check.type='checkbox';
       check.checked=Boolean(note.done);
       check.setAttribute('aria-label','Выполнено: '+title);
-      check.onchange=async()=>{
+      check.onchange=()=>{
         const done=check.checked;
-        check.disabled=true;
-        try{
-          await setNoteDone(note.id,done);
-          if(S.screen==='summary') await rerenderSummaryKeepingScroll();
-        }catch{
-          check.checked=!done;
+        row.classList.toggle('done',done);
+        row.classList.remove('pop'); void row.offsetWidth; if(done) row.classList.add('pop');
+        summaryWrites=summaryWrites.then(()=>setNoteDone(note.id,done)).catch(()=>{
+          check.checked=!done; row.classList.toggle('done',!done);
           toast('Не удалось изменить статус дела');
-        }finally{
-          check.disabled=false;
-        }
+        });
+        clearTimeout(summarySinkTimer);
+        summarySinkTimer=setTimeout(async()=>{await summaryWrites; if(S.screen==='summary') await rerenderSummaryKeepingScroll()},600);
       };
       label.append(check);
       const task=document.createElement('button');
@@ -1182,6 +1183,7 @@ async function renderTaskSummary(){
   if(!results.children.length) results.innerHTML='<p class="hint">В списках пока нет дел</p>';
 }
 
+let summaryWrites=Promise.resolve(), summarySinkTimer=null;
 // Порядок в Сводке (4.4.2): поле order у дела. Без order — новые, они сверху (свежие первыми), дальше по order.
 function summaryOrder(items){
   return [...items].sort((a,b)=>{
@@ -1442,22 +1444,25 @@ function beginDrag(card, grid, sx, sy){
       const a=first.get(c), b=c.getBoundingClientRect();
       const dx=a.left-b.left, dy=a.top-b.top;
       if(dx||dy){ c.style.transition='none'; c.style.transform=`translate(${dx}px,${dy}px)`;
-        requestAnimationFrame(()=>{ c.style.transition='transform .18s ease'; c.style.transform=''; }); }
+        requestAnimationFrame(()=>{ c.style.transition='transform .22s cubic-bezier(.22,.8,.3,1)'; c.style.transform=''; }); }
     });
   };
   let px=sx, py=sy, raf=0;
   // куда встаёт дырка: смотрим, над какой плиткой палец, по местам плиток в сетке (без учёта их анимации),
   // и меняем дырку с этой плиткой местами — так соседи не прыгают туда-сюда
+  // после перестановки 0,2 с не переставляем снова — соседи успевают доехать, плитки не дёргаются туда-сюда
+  let calm=0;
   const place=()=>{
+    if(performance.now()<calm) return;
     const g=grid.getBoundingClientRect();
     const kids=[...grid.children].filter(c=>c!==card);
     for(const s of kids){
       if(s===ph) continue;
       const x=g.left+s.offsetLeft, y=g.top+s.offsetTop, w=s.offsetWidth, h=s.offsetHeight, mx=w*.12, my=h*.12;
       if(px<x+mx||px>x+w-mx||py<y+my||py>y+h-my) continue;
-      if(s.classList.contains('add-card')){ if(ph.nextSibling!==s) flip(()=>grid.insertBefore(ph,s)); return; }
+      if(s.classList.contains('add-card')){ if(ph.nextSibling!==s){ flip(()=>grid.insertBefore(ph,s)); calm=performance.now()+200; } return; }
       const iPh=kids.indexOf(ph), iS=kids.indexOf(s);
-      flip(()=>grid.insertBefore(ph, iPh<iS ? s.nextSibling : s));
+      flip(()=>grid.insertBefore(ph, iPh<iS ? s.nextSibling : s)); calm=performance.now()+200;
       return;
     }
   };
@@ -1472,8 +1477,9 @@ function beginDrag(card, grid, sx, sy){
   };
   raf=requestAnimationFrame(edge);
   const move=ev=>{ px=ev.clientX; py=ev.clientY; posCard(px,py); place(); };
+  const settle=setInterval(()=>{ if(performance.now()>=calm) place(); },120);
   const up=async ()=>{
-    cancelAnimationFrame(raf);
+    cancelAnimationFrame(raf); clearInterval(settle);
     document.removeEventListener('pointermove',move);
     document.removeEventListener('pointerup',up);
     document.removeEventListener('pointercancel',up);
