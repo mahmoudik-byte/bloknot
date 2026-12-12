@@ -242,13 +242,16 @@ mark{background:var(--accent-soft); color:var(--accent); border-radius:4px; padd
 .spin{animation:spin 1s linear infinite} @keyframes spin{to{transform:rotate(360deg)}}
 .sync-ok{color:#2f9e44} .sync-err{color:var(--danger)}
 /* анимации: появление плиток по очереди, лёгкое покачивание картинок, мерцание, сердце, пар, галочка */
-@keyframes tileIn{from{opacity:0; transform:translateY(16px) scale(.96)}to{opacity:1; transform:none}}
-@keyframes pop{0%{transform:scale(.6)}55%{transform:scale(1.25)}100%{transform:scale(1)}}
+@keyframes tileIn{from{opacity:0; transform:translateY(10px) scale(.98)}to{opacity:1; transform:none}}
+@keyframes pop{0%{transform:scale(.8)}60%{transform:scale(1.1)}100%{transform:scale(1)}}
 @keyframes slideIn{from{opacity:0; transform:translateX(18px)}to{opacity:1; transform:none}}
 @keyframes rise{from{opacity:0; transform:translateY(10px)}to{opacity:1; transform:none}}
-@keyframes sheetUp{from{transform:translateY(40px); opacity:.4}to{transform:none; opacity:1}}
+@keyframes sheetUp{from{transform:translateY(48px); opacity:0}to{transform:none; opacity:1}}
+@keyframes sheetDown{from{transform:none; opacity:1}to{transform:translateY(36px); opacity:0}}
+@keyframes fadeOut{from{opacity:1}to{opacity:0}}
+@keyframes dialogIn{from{transform:scale(.94); opacity:0}to{transform:none; opacity:1}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
-#app.enter .grid > .list-card{animation:tileIn .5s cubic-bezier(.2,.9,.3,1.2) both}
+#app.enter .grid > .list-card{animation:tileIn .45s cubic-bezier(.22,.8,.3,1) both}
 #app.enter .grid > .list-card:nth-child(2){animation-delay:.05s} #app.enter .grid > .list-card:nth-child(3){animation-delay:.1s}
 #app.enter .grid > .list-card:nth-child(4){animation-delay:.15s} #app.enter .grid > .list-card:nth-child(5){animation-delay:.2s}
 #app.enter .grid > .list-card:nth-child(6){animation-delay:.25s} #app.enter .grid > .list-card:nth-child(7){animation-delay:.3s}
@@ -257,9 +260,22 @@ mark{background:var(--accent-soft); color:var(--accent); border-radius:4px; padd
 #app.enter.sub #results > *, #app.enter.sub .det, #app.enter.sub .chips{animation:slideIn .32s ease both}
 #app.enter.sub #results > :nth-child(2){animation-delay:.03s} #app.enter.sub #results > :nth-child(3){animation-delay:.06s}
 #app.enter.sub #results > :nth-child(4){animation-delay:.09s} #app.enter.sub #results > :nth-child(n+5){animation-delay:.12s}
-.ci .box.pop{animation:pop .38s cubic-bezier(.2,.9,.3,1.4)}
-#overlay.open{animation:fadeIn .2s ease}
-#overlay.open .sheet{animation:sheetUp .28s cubic-bezier(.2,.9,.3,1.1)}
+.ci .box.pop{animation:pop .36s ease-out}
+/* 4.4.3: окна выезжают и уезжают плавно, без подскока */
+#overlay.open{animation:fadeIn .26s ease}
+#overlay.open .sheet{animation:sheetUp .34s cubic-bezier(.22,.8,.28,1)}
+#overlay.closing{animation:fadeOut .22s ease forwards; pointer-events:none}
+#overlay.closing .sheet{animation:sheetDown .22s ease-in forwards}
+#overlay.center{align-items:center}
+#overlay .sheet.confirm{border-radius:22px; max-width:340px; margin:0 22px; text-align:center; padding:20px 18px}
+#overlay.open .sheet.confirm{animation:dialogIn .24s cubic-bezier(.22,.8,.28,1)}
+#overlay.closing .sheet.confirm{animation:fadeOut .18s ease forwards}
+.sheet.confirm h2{font-size:18px; margin:4px 0 6px}
+.sheet.confirm .btn{margin-top:10px}
+#overlay .sheet.confirm::before{display:none}
+.sheet.confirm .btn.danger:disabled{opacity:.45}
+.confirm-hint{color:var(--muted); font-size:13.5px; margin:0 0 6px}
+.thumb.arm .rm{width:auto; padding:0 6px; background:#e03131; font-size:11px; font-weight:600}
 @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation:none !important; transition:none !important}}
 /* плитки списков: сплошной цвет и белый значок */
 .lc-top{display:flex; align-items:flex-start; justify-content:space-between; position:relative; z-index:1}
@@ -624,7 +640,7 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 
 <script>
 /* ---------- база ---------- */
-const APP_VER='4.4.2';
+const APP_VER='4.4.3';
 const DB_NAME='bloknot', DB_VER=1;
 let db;
 function openDB(){return new Promise((res,rej)=>{
@@ -1790,17 +1806,32 @@ function toggleMic(targetId, btn){
 
 /* ---------- модалки ---------- */
 const overlay=document.getElementById('overlay');
-function showModal(html){overlay.innerHTML=`<div class="sheet">${html}</div>`; overlay.classList.add('open')}
-function closeModal(){overlay.classList.remove('open'); overlay.innerHTML=''}
+let closeTimer=null;
+function showModal(html, kind=''){
+  clearTimeout(closeTimer);
+  const reopen=overlay.classList.contains('open')&&!overlay.classList.contains('closing');
+  overlay.className='open'+(kind==='confirm'?' center':'');
+  if(reopen) overlay.style.animation='none';
+  overlay.innerHTML=`<div class="sheet ${kind}">${html}</div>`;
+  if(reopen) requestAnimationFrame(()=>overlay.style.animation='');
+}
+function closeModal(){
+  if(!overlay.classList.contains('open')||overlay.classList.contains('closing')) return;
+  overlay.classList.add('closing');
+  closeTimer=setTimeout(()=>{overlay.className=''; overlay.innerHTML=''},230);
+}
 overlay.addEventListener('click',e=>{if(e.target===overlay)closeModal()});
 
 /* общее подтверждение опасных действий */
 let pendingConfirm=null;
-function confirmDo(msg, fn, okText='Да, удалить'){
+// Подтверждение удаления (4.4.3): окно по центру, «Отмена» сверху, кнопка удаления оживает через полсекунды —
+// случайный второй тап по тому же месту ничего не удалит.
+function confirmDo(msg, fn, okText='Да, удалить', hint='Отменить будет нельзя.'){
   pendingConfirm=fn;
-  showModal(`<h2>${msg}</h2>
-    <button class="btn danger" onclick="runConfirm()">${okText}</button>
-    <button class="btn gray" onclick="closeModal()">Отмена</button>`);
+  showModal(`<h2>${msg}</h2>${hint?`<p class="confirm-hint">${hint}</p>`:''}
+    <button class="btn gray" onclick="closeModal()">Отмена</button>
+    <button class="btn danger" id="confirm-ok" disabled onclick="runConfirm()">${okText}</button>`,'confirm');
+  setTimeout(()=>{const b=document.getElementById('confirm-ok'); if(b)b.disabled=false},500);
 }
 function runConfirm(){const f=pendingConfirm; pendingConfirm=null; if(f)f()}
 
@@ -1853,10 +1884,16 @@ function pickCat(el){
 }
 function drawThumbs(){
   const box=document.getElementById('e-thumbs'); if(!box)return;
-  box.innerHTML=editPhotos.map((p,i)=>`<div class="thumb"><img src="${p.data}"><button class="rm" onclick="rmPhoto(${i})">${ic('x')}</button></div>`).join('')
+  box.innerHTML=editPhotos.map((p,i)=>`<div class="thumb${armedPhoto===i?' arm':''}"><img src="${p.data}"><button class="rm" onclick="rmPhoto(${i})">${armedPhoto===i?'Удалить?':ic('x')}</button></div>`).join('')
     +`<button class="addphoto" onclick="document.getElementById('e-file').click()">${ic('camera')}</button>`;
 }
-function rmPhoto(i){editPhotos.splice(i,1); drawThumbs()}
+// фото в правке: первый тап — «Удалить?», второй (в течение 3 с) — удалить
+let armedPhoto=-1, armTimer=null;
+function rmPhoto(i){
+  clearTimeout(armTimer);
+  if(armedPhoto!==i){armedPhoto=i; drawThumbs(); armTimer=setTimeout(()=>{armedPhoto=-1; drawThumbs()},3000); return}
+  armedPhoto=-1; editPhotos.splice(i,1); drawThumbs();
+}
 async function addPhotos(files){
   for(const f of files){
     try{editPhotos.push({data:await compress(f)})}
@@ -2024,9 +2061,7 @@ async function removeChecked(){
   closeModal(); render(); toast('Отмеченные удалены');
 }
 function confirmDeleteList(){
-  showModal(`<h2>Удалить список со всеми записями?</h2>
-    <button class="btn danger" onclick="deleteList()">Да, удалить</button>
-    <button class="btn gray" onclick="closeModal()">Отмена</button>`);
+  confirmDo('Удалить список со всеми записями?', deleteList, 'Да, удалить список', 'Все записи этого списка тоже удалятся.');
 }
 async function deleteList(){
   const notes=await dbByList(S.listId);
