@@ -16,7 +16,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.2.1';
+const VERSION = '2.3';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -487,6 +487,21 @@ async function sayInApp(token, forced) {
 // ---------- окно в Scriptable: страница в стиле Блокнота ----------
 // Страница рисует и меняет всё сама (сразу), а скрипт по очереди сохраняет правки в GitHub.
 // Ключ на страницу не передаётся: она только присылает действия, сохраняет скрипт.
+// обновление скрипта из меню: берёт новую версию с сайта Блокнота и заменяет себя
+async function selfUpdate() {
+  let code;
+  try {
+    const r = new Request('https://raw.githubusercontent.com/mahmoudik-byte/bloknot/main/widget/bloknot-widget.js?t=' + Date.now());
+    r.timeoutInterval = 20; code = await r.loadString();
+    if (r.response.statusCode !== 200) throw new Error('сайт ответил ' + r.response.statusCode);
+  } catch (e) { return tell('Не обновилось', e.message); }
+  const v = (code.match(/const VERSION = '([^']+)'/) || [])[1];
+  if (!v || !code.includes('Script.complete()')) return tell('Не обновилось', 'файл пришёл неполным — попробуй ещё раз');
+  if (v === VERSION) return tell('Уже последняя версия', 'Блокнот · виджет ' + VERSION);
+  const f = FileManager.iCloud().fileExists(module.filename) ? FileManager.iCloud() : FileManager.local();
+  f.writeString(module.filename, code);
+  await tell('Обновлено ✓', 'Было ' + VERSION + ', стало ' + v + '. Виджеты обновятся сами.');
+}
 async function tell(title, message) { const a = new Alert(); a.title = title; a.message = message || ''; a.addAction('Ок'); await a.present(); }
 function doneFor(data, v) {
   const lists = alive(data, data.lists), byId = new Map(lists.map(l => [l.id, l]));
@@ -903,7 +918,7 @@ if (config.runsInWidget) {
       m.title = 'Блокнот · виджет ' + VERSION;
       m.message = 'Ключ сохранён. Оформление: ' + THEMES[readLook().theme] + ', ' + LIGHTS[readLook().mode].toLowerCase() + '.';
       m.addAction('Открыть дела'); m.addAction('Оформление виджета'); m.addAction('Показать большой виджет'); m.addAction('Записать голосом');
-      m.addAction('Простой список');
+      m.addAction('Простой список'); m.addAction('Обновить скрипт');
       m.addDestructiveAction('Заменить ключ'); m.addCancelAction('Готово');
       const ch = await m.present();
       if (ch === 0) await showApp(token, 'все', '');
@@ -911,7 +926,8 @@ if (config.runsInWidget) {
       if (ch === 2) await (await bigWidget(token, '', 'large')).presentLarge();
       if (ch === 3) await sayInApp(token, '');
       if (ch === 4) await showList(token, 'все', '');
-      if (ch === 5) { Keychain.remove(KEY); await getToken(true); }
+      if (ch === 5) await selfUpdate();
+      if (ch === 6) { Keychain.remove(KEY); await getToken(true); }
     }
   }
 }
