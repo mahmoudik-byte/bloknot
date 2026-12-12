@@ -640,7 +640,7 @@ html[data-theme=glass] .urgent{background:color-mix(in srgb,var(--card) 82%,tran
 
 <script>
 /* ---------- база ---------- */
-const APP_VER='4.4.3';
+const APP_VER='4.4.4';
 const DB_NAME='bloknot', DB_VER=1;
 let db;
 function openDB(){return new Promise((res,rej)=>{
@@ -1170,6 +1170,11 @@ async function renderTaskSummary(){
           row.append(move);
         }
       }
+      const more=document.createElement('button');
+      more.type='button'; more.className='summary-move'; more.textContent='⋯';
+      more.setAttribute('aria-label','Действия: '+title);
+      more.onclick=()=>noteMenu(note.id);
+      row.append(more);
       section.append(row);
     }
     results.append(section);
@@ -2564,6 +2569,9 @@ async function disableSync(){
     history.replaceState({s:'summary'},'');
     await render();
   }else if(entry.has('widget')) await openWidgetList(entry.get('widget'),true);
+  else if(entry.get('list')&&await dbGet('lists',entry.get('list'))){
+    history.replaceState({s:'home'},''); await render(); openList(entry.get('list'));
+  }
   else{history.replaceState({s:'home'},'');await render()}
   if(entry.get('capture')==='1') await openVoiceCapture();
   else if(entry.get('task')){
