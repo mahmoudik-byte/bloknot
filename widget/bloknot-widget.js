@@ -19,7 +19,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.11';
+const VERSION = '2.12';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -257,6 +257,7 @@ function chipsFor(lists, open) {
 }
 
 const WD = ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'];
+const MON = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 function when(ms, withToday = true) {
   if (!ms) return '';
   const d = new Date(ms), today = dayStart();
@@ -461,7 +462,12 @@ function tidyBig(w, v, family, stale) {
   badge(h, v.glyph, v.tint, med ? 20 : 24); h.addSpacer(8);
   txt(h, v.title, Font.boldRoundedSystemFont(med ? 15 : 17), C.text);
   h.addSpacer();
-  txt(h, stale ? 'нет сети' : v.total ? v.total + ' ' + plural(v.total) : 'пусто', Font.mediumSystemFont(12.5), stale ? C.red : C.muted);
+  if (stale) txt(h, 'нет сети', Font.mediumSystemFont(12.5), C.red);
+  else {
+    const n = new Date();
+    txt(h, WD[n.getDay()] + ', ' + n.getDate() + ' ' + MON[n.getMonth()] + ' · ', Font.mediumSystemFont(12.5), C.muted);
+    const clock = h.addDate(n); clock.applyTimeStyle(); clock.font = Font.semiboldSystemFont(12.5); clock.textColor = C.text; clock.lineLimit = 1;
+  }
   room -= 30;
   if (!med) {
     const cs = (v.chips || []).filter(c => c.count > 0).slice(0, tall ? 6 : 3);
@@ -474,12 +480,14 @@ function tidyBig(w, v, family, stale) {
     const e = txt(w, v.timeline ? 'Дел нет' : 'Всё сделано ✓', Font.semiboldSystemFont(15), C.muted); e.centerAlignText();
     w.addSpacer(); if (!med) bigButtons(w, v); return w;
   }
-  const HEAD = med ? 0 : 21, ROW = 23;
+  const HEAD = med ? 0 : 21, ROW = 23, ROW2 = 39;
+  const rowH = it => !med && snippet(it.note) ? ROW2 : ROW;
+  const withTime = groups.some(g => g[2].some(it => it.note.remindAt));
   let left = room - 8, fit = 0, heads = 0;
   for (const [, , arr] of groups) {
     if (left < HEAD + ROW) break;
     left -= HEAD; heads++;
-    for (const _ of arr) { if (left < ROW) break; left -= ROW; fit++; }
+    for (const it of arr) { if (left < rowH(it)) break; left -= rowH(it); fit++; }
   }
   const total = groups.reduce((a, g) => a + g[2].length, 0);
   if (fit < total && left < 18) fit = Math.max(1, fit - 1); // место под «ещё N»
@@ -492,7 +500,7 @@ function tidyBig(w, v, family, stale) {
       txt(w, name, Font.semiboldSystemFont(11.5), cls === 'hot' ? C.red : C.muted);
       w.addSpacer(3);
     }
-    for (const it of arr) { if (shown >= fit) break; tidyRow(w, it, v, name); w.addSpacer(4); shown++; }
+    for (const it of arr) { if (shown >= fit) break; tidyRow(w, it, v, name, !med, withTime); w.addSpacer(4); shown++; }
   }
   w.addSpacer();
   if (total > shown) { txt(w, 'ещё ' + (total - shown) + ' →', Font.mediumSystemFont(12), C.muted); if (!med) w.addSpacer(6); }
@@ -500,20 +508,30 @@ function tidyBig(w, v, family, stale) {
   return w;
 }
 // строка: время (фиксированная колонка), название, справа — список (в общем виде)
-function tidyRow(w, item, v, group) {
-  const { note, list } = item;
+// вторая строка: начало текста заметки и фото
+function snippet(note) {
+  const t = note.title && note.text ? String(note.text).replace(/\s+/g, ' ').trim() : '';
+  const ph = (note.photos || []).length;
+  return [t, ph ? 'фото: ' + ph : ''].filter(Boolean).join(' · ');
+}
+// строка: время (колонка, только если у кого-то есть срок), название и текст, справа — категория заметки
+function tidyRow(w, item, v, group, two, withTime) {
+  const { note } = item;
   const hotOne = note.urgent || (note.remindAt && note.remindAt < Date.now());
   const r = w.addStack(); r.url = RUN + '?task=' + encodeURIComponent(note.id) + '&open=' + encodeURIComponent(v.key);
   r.centerAlignContent();
-  const tc = r.addStack(); tc.size = new Size(50, 0);
+  const tc = r.addStack(); tc.size = new Size(withTime ? 50 : 14, 0);
   const tl = timeCol(note.remindAt, group);
   if (tl) txt(tc, tl, Font.semiboldSystemFont(12.5), hotOne ? C.red : C.date);
   else { const dot = tc.addStack(); dot.size = new Size(6, 6); dot.cornerRadius = 3; dot.backgroundColor = hotOne ? C.red : C.faint; }
   tc.addSpacer();
-  const title = note.title || note.text || 'Без названия';
-  txt(r, title, Font.mediumSystemFont(14.5), C.text);
+  const col = r.addStack(); col.layoutVertically();
+  txt(col, String(note.title || note.text || 'Без названия').replace(/\s+/g, ' ').trim(), Font.mediumSystemFont(14.5), C.text);
+  const sub = two ? snippet(note) : '';
+  if (sub) { col.addSpacer(1); txt(col, sub, Font.systemFont(12), C.muted); }
   r.addSpacer();
-  if (v.mixed || v.timeline) { r.addSpacer(6); txt(r, list.name.length > 11 ? list.name.slice(0, 10) + '…' : list.name, Font.systemFont(12), C.faint); }
+  const cat = String(note.category || '').trim();
+  if (cat) { r.addSpacer(6); txt(r, cat.length > 12 ? cat.slice(0, 11) + '…' : cat, Font.systemFont(12), C.faint); }
 }
 function bigButtons(w, v) {
   const st = w.addStack(); st.spacing = 8;
