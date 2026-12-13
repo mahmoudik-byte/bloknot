@@ -19,7 +19,7 @@
 // Запись без окон: команда iPhone «В Блокнот» передаёт текст в этот скрипт (args.shortcutParameter).
 // «Работа: текст», «в Работу текст», «срочно …», «по работе …» — выбор списка и срочности.
 
-const VERSION = '2.9';
+const VERSION = '2.10';
 const REPO = 'mahmoudik-byte/dela', FILE = 'data/bloknot.json', KEY = 'bloknot-github-token';
 const APP = 'https://mahmoudik-byte.github.io/bloknot/';
 const CAPTURE_SHORTCUT = 'В Блокнот';
@@ -316,10 +316,7 @@ function chips(w, list, perRow) {
 function details(note, list, v, age) {
   const title = note.title || note.text || '';
   const body = note.title && note.text ? String(note.text).replace(/\s+/g, ' ').trim() : '';
-  const ph = (note.photos || []).length;
-  const days = note.createdAt ? Math.floor((dayStart(Date.now()) - dayStart(note.createdAt)) / DAY) : -1;
-  const ago = !age || days < 0 ? '' : days === 0 ? 'записано сегодня' : days === 1 ? 'записано вчера' : 'записано ' + days + ' дн. назад';
-  return [v.mixed || v.timeline || !v.listName ? list.name : '', ph ? '📷 ' + ph : '', body, ago].filter(Boolean).join(' · ') || list.name;
+  return [v.mixed || v.timeline || !v.listName ? list.name : '', body].filter(Boolean).join(' · ') || list.name;
 }
 
 // roomy — дел мало, места много: крупнее, в две строки, под названием — список и срок
@@ -398,7 +395,7 @@ async function bigWidget(token, param, family) {
   const v = view(data, param);
   look(v.tint); paint(w);
   v.url = openUrl(v.key); w.url = v.url;
-  if (family !== 'small' && family !== 'medium' && !v.timeline) return tidyBig(w, v, family, stale);
+  if (family !== 'small' && family !== 'medium') return tidyBig(w, v, family, stale);
   // small/medium — как раньше; large и всё крупнее (в том числе высокие виджеты новых iOS) — с плашками и кнопками
   const big = family !== 'small' && family !== 'medium';
   const tall = big && family !== 'large';
@@ -431,116 +428,95 @@ async function bigWidget(token, param, family) {
   return w;
 }
 
-// ---------- большой виджет 2.9: разделы «Срочно / Сегодня / Дальше», строки по месту ----------
+// ---------- большой виджет: просто список по разделам, сколько влезает ----------
 // высота содержимого (pt) — примерно; строки ужимаются, чтобы кнопки внизу всегда влезали
 const BIG_H = { large: 372, tall: 560 };
 function tidyBig(w, v, family, stale) {
   const tall = family !== 'large';
   let room = BIG_H[tall ? 'tall' : 'large'];
   w.setPadding(14, 15, 12, 15);
-  // шапка: значок, название, дата и счёт; справа — микрофон
   const h = w.addStack(); h.centerAlignContent(); h.url = v.url;
-  badge(h, v.glyph, v.tint, 26); h.addSpacer(9);
-  const tt = h.addStack(); tt.layoutVertically();
-  txt(tt, v.title, Font.boldRoundedSystemFont(17), C.text);
-  const d = new Date(), info = [WD[d.getDay()] + ', ' + d.getDate() + ' ' + MONTHS[d.getMonth()],
-    v.total ? v.total + ' ' + plural(v.total) : 'пусто'].join(' · ');
-  txt(tt, stale ? 'нет сети · ' + info : info, Font.mediumSystemFont(11.5), stale ? C.red : C.muted);
+  badge(h, v.glyph, v.tint, 24); h.addSpacer(8);
+  txt(h, v.title, Font.boldRoundedSystemFont(17), C.text);
   h.addSpacer();
-  const mic = h.addStack(); mic.size = new Size(34, 34); mic.cornerRadius = 17; mic.backgroundColor = C.chip; mic.centerAlignContent(); mic.url = sayUrl(v);
-  const ms = SFSymbol.named('mic.fill'); ms.applyFont(Font.semiboldSystemFont(15)); const mi = mic.addImage(ms.image); mi.tintColor = C.accent; mi.imageSize = new Size(16, 16);
-  room -= 36;
-  // плашки — только списки, где что-то есть
+  const info = v.total ? v.total + ' ' + plural(v.total) : 'пусто';
+  txt(h, stale ? 'нет сети' : info, Font.mediumSystemFont(12.5), stale ? C.red : C.muted);
+  room -= 30;
   const cs = (v.chips || []).filter(c => c.count > 0).slice(0, tall ? 6 : 3);
   if (cs.length) { w.addSpacer(10); chips(w, cs, 3); room -= 10 + (cs.length > 3 ? 64 : 30); }
   room -= 44; // кнопки внизу
-  // разделы
-  const today = dayStart(), tomorrow = today + DAY, now = Date.now();
-  const sec = [['СРОЧНО', []], ['СЕГОДНЯ', []], ['ДАЛЬШЕ', []]];
-  for (const it of v.items) {
-    const n = it.note;
-    if (n.urgent || (n.remindAt && n.remindAt < now)) sec[0][1].push(it);
-    else if (n.remindAt && n.remindAt < tomorrow) sec[1][1].push(it);
-    else sec[2][1].push(it);
+  // разделы: в сводке — со сроком / без срока, иначе — срочно / сегодня / дальше
+  let used;
+  if (v.timeline) used = [['Со сроком', v.items], ['Без срока', v.rest || []]].filter(s => s[1].length);
+  else {
+    const now = Date.now(), tomorrow = dayStart() + DAY, sec = [['Срочно', []], ['Сегодня', []], ['Дальше', []]];
+    for (const it of v.items) {
+      const n = it.note;
+      (n.urgent || (n.remindAt && n.remindAt < now) ? sec[0] : n.remindAt && n.remindAt < tomorrow ? sec[1] : sec[2])[1].push(it);
+    }
+    used = sec.filter(s => s[1].length);
+    if (used.length === 1) used[0][0] = ''; // один раздел — без заголовка
   }
-  const used = sec.filter(s => s[1].length);
   if (!used.length) {
     w.addSpacer();
-    const e = txt(w, 'Всё сделано ✓', Font.semiboldRoundedSystemFont(17), C.muted); e.centerAlignText();
+    const e = txt(w, v.timeline ? 'Дел нет' : 'Всё сделано ✓', Font.semiboldSystemFont(15), C.muted); e.centerAlignText();
     w.addSpacer(); bigButtons(w, v); return w;
   }
-  // раскладка по месту: заголовок раздела 22, строка подробная 46, короткая 26
-  const HEAD = 22, FULL = 44, SHORT = 24;
-  const plan = []; let left = room - used.length * HEAD - 16;
+  const HEAD = 22, FULL = 40, SHORT = 24;
+  const heads = used.filter(s => s[0]).length;
+  let left = room - heads * HEAD - 12;
   const flat = used.flatMap(s => s[1]);
   let fit = 0; for (const _ of flat) { if (left - SHORT < 0) break; left -= SHORT; fit++; }
-  if (fit < flat.length) { // не влезли все: место под строку «ещё N», подробных строк нет
-    left += 0; while (fit > 1 && left < 20) { fit--; left += SHORT; }
-    left = 0;
-    // разделы, которые не попадут на экран, не занимают места под заголовок
-    let k = 0, need = 0; for (const s of used) { if (k >= fit) break; need++; k += s[1].length; }
-    const extra = (used.length - need) * HEAD; let add = Math.floor(extra / SHORT);
-    while (add-- > 0 && fit < flat.length - 1) fit++;
-  }
-  // сначала подробные строки получают верхние дела
-  const full = new Set(); for (let i = 0; i < fit && left >= FULL - SHORT; i++) { full.add(flat[i]); left -= FULL - SHORT; }
-  // все строки подробные и место ещё есть — раздвигаем, чтобы низ не пустовал
-  const air = full.size === fit && fit === flat.length ? Math.min(10, Math.floor(left / (fit + used.length))) : 0;
+  if (fit < flat.length) { while (fit > 1 && left < 20) { fit--; left += SHORT; } left = 0; }
+  // место осталось — у дел с текстом показываем начало текста второй строкой
+  const full = new Set();
+  for (let i = 0; i < fit && left >= FULL - SHORT; i++) if (bodyOf(flat[i].note)) { full.add(flat[i]); left -= FULL - SHORT; }
   let shown = 0;
-  w.addSpacer(8);
+  w.addSpacer(6);
   for (const [name, arr] of used) {
     if (shown >= fit) break;
-    w.addSpacer(4 + air);
-    const hd = txt(w, name + (arr.length > 1 ? ' · ' + arr.length : ''), Font.boldSystemFont(10.5), name === 'СРОЧНО' ? C.red : name === 'СЕГОДНЯ' ? C.date : C.faint);
-    w.addSpacer(3);
-    for (const it of arr) { if (shown >= fit) break; tidyRow(w, it, v, full.has(it)); w.addSpacer((full.has(it) ? 6 : 4) + air); shown++; }
+    if (name) {
+      w.addSpacer(5);
+      txt(w, name, Font.semiboldSystemFont(12), name === 'Срочно' ? C.red : C.muted);
+      w.addSpacer(3);
+    }
+    for (const it of arr) { if (shown >= fit) break; tidyRow(w, it, v, full.has(it)); w.addSpacer(4); shown++; }
   }
   w.addSpacer();
-  if (flat.length > shown) { const m = txt(w, 'ещё ' + (flat.length - shown) + ' ' + plural(flat.length - shown) + ' — открыть все →', Font.semiboldSystemFont(11.5), C.muted); w.addSpacer(7); }
+  if (flat.length > shown) { txt(w, 'ещё ' + (flat.length - shown), Font.mediumSystemFont(12), C.muted); w.addSpacer(6); }
   bigButtons(w, v);
   return w;
 }
-const MONTHS = ['января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря'];
-// строка: цветная полоска слева (красная — срочно/просрочено, иначе цвет списка), название, подробности
+const bodyOf = n => n.title && n.text ? String(n.text).replace(/\s+/g, ' ').trim() : '';
+// строка: точка цвета списка (красная — срочно/просрочено), срок, название; в общем виде справа — список
 function tidyRow(w, item, v, full) {
   const { note, list } = item;
   const late = note.remindAt && note.remindAt < Date.now();
-  const hotOne = note.urgent || late;
   const r = w.addStack(); r.url = RUN + '?task=' + encodeURIComponent(note.id) + '&open=' + encodeURIComponent(v.key);
   r.centerAlignContent();
-  const bar = r.addStack(); bar.size = new Size(4, full ? 32 : 15); bar.cornerRadius = 2;
-  bar.backgroundColor = hotOne ? C.red : C.theme === 'solid' ? C.muted : new Color(PALETTE[list.tint] || PALETTE.blue);
-  r.addSpacer(9);
+  const dot = r.addStack(); dot.size = new Size(7, 7); dot.cornerRadius = 3.5;
+  dot.backgroundColor = note.urgent || late ? C.red : C.theme === 'solid' ? C.muted : new Color(PALETTE[list.tint] || PALETTE.blue);
+  r.addSpacer(8);
   const col = r.addStack(); col.layoutVertically();
+  const line = col.addStack(); line.centerAlignContent();
   const title = note.title || note.text || 'Без названия';
   const label = when(note.remindAt, true);
-  if (!full) {
-    const line = col.addStack(); line.centerAlignContent();
-    if (label) { txt(line, label, Font.semiboldSystemFont(12), late ? C.red : C.date); line.addSpacer(6); }
-    txt(line, title, Font.mediumSystemFont(14), C.text);
-    // где лежит: в общем виде — название списка справа
-    if (v.mixed && title.length + (label ? label.length : 0) < 34) { line.addSpacer(); line.addSpacer(6); txt(line, list.name.length > 11 ? list.name.slice(0, 10) + '…' : list.name, Font.mediumSystemFont(11.5), C.faint); }
-  } else {
-    txt(col, title, Font.semiboldSystemFont(15), C.text, 1);
-    col.addSpacer(2);
-    const sub = col.addStack(); sub.centerAlignContent();
-    if (label) { txt(sub, label, Font.semiboldSystemFont(12), late ? C.red : C.date); sub.addSpacer(6); }
-    txt(sub, details(note, list, v, !label), Font.systemFont(12), C.muted);
-  }
+  if (label) { txt(line, label, Font.semiboldSystemFont(12.5), late ? C.red : C.date); line.addSpacer(6); }
+  txt(line, title, Font.mediumSystemFont(14.5), C.text);
+  if (v.mixed && title.length + (label ? label.length : 0) < 34) { line.addSpacer(); line.addSpacer(6); txt(line, list.name.length > 11 ? list.name.slice(0, 10) + '…' : list.name, Font.systemFont(12), C.faint); }
+  if (full) { col.addSpacer(1); txt(col, bodyOf(note), Font.systemFont(12.5), C.muted); }
   r.addSpacer();
 }
 function bigButtons(w, v) {
   const st = w.addStack(); st.spacing = 8;
-  const btn = (label, sym, url, strong) => {
-    const b = st.addStack(); b.centerAlignContent(); b.cornerRadius = 13; b.setPadding(10, 10, 10, 10); b.url = url;
-    b.backgroundColor = strong ? C.accent : C.chip;
-    const fg = strong ? (C.theme === 'solid' ? new Color(PALETTE[v.tint] || PALETTE.blue) : Color.white()) : C.text;
+  const btn = (label, sym, url) => {
+    const b = st.addStack(); b.centerAlignContent(); b.cornerRadius = 12; b.setPadding(9, 10, 9, 10); b.url = url; b.backgroundColor = C.chip;
     b.addSpacer();
-    const s = SFSymbol.named(sym); s.applyFont(Font.semiboldSystemFont(14)); const im = b.addImage(s.image); im.tintColor = fg; im.imageSize = new Size(16, 16);
-    b.addSpacer(6); txt(b, label, Font.semiboldSystemFont(14), fg); b.addSpacer();
+    const s = SFSymbol.named(sym); s.applyFont(Font.semiboldSystemFont(14)); const im = b.addImage(s.image); im.tintColor = C.text; im.imageSize = new Size(15, 15);
+    b.addSpacer(6); txt(b, label, Font.semiboldSystemFont(14), C.text); b.addSpacer();
   };
-  btn('Записать', 'mic.fill', sayUrl(v), true);
-  btn(v.listName ? 'Весь список' : 'Все дела', 'list.bullet', v.url, false);
+  btn('Записать', 'mic.fill', sayUrl(v));
+  btn(v.listName ? 'Весь список' : 'Все дела', 'list.bullet', v.url);
 }
 
 // экран блокировки: iOS красит сам, места мало
@@ -790,7 +766,7 @@ function render(){
   const v=view(data,key),[c0,c1]=pal(v.tint);
   root.style.setProperty('--c0',c0);root.style.setProperty('--c1',c1);
   $('hb').textContent=ico(v.glyph);$('title').textContent=v.title;
-  $('sub').textContent=[v.total?v.total+' '+plural(v.total):'пусто',v.urgent?'🔥 '+v.urgent+' горят':''].filter(Boolean).join(' · ');
+  const urg=v.items.filter(it=>it.note.urgent).length;$('sub').textContent=[v.total?v.total+' '+plural(v.total):'пусто',urg?urg+' срочно':''].filter(Boolean).join(' · ');
   const views=[['все','Все','checklist','blue'],['сводка','Сводка','calendar','purple'],['сегодня','Сегодня','sun','orange'],['срочные','Срочное','flame','red']]
     .concat(lists().map(l=>[l.name,l.name,l.glyph,l.tint]));
   const open=data.notes.filter(n=>!n.done);
@@ -803,7 +779,7 @@ function render(){
     const now=Date.now(),tm=dayStart()+DAY,g=[['Срочно','hot',[]],['Сегодня','today',[]],['Дальше','',[]]];
     v.items.forEach(it=>{const n=it.note;(n.urgent||(n.remindAt&&n.remindAt<now)?g[0]:n.remindAt&&n.remindAt<tm?g[1]:g[2])[2].push(it);});
     const many=g.filter(x=>x[2].length).length>1;
-    g.forEach(([name,cls,arr])=>{if(!arr.length)return;if(many)h+='<div class="sec '+cls+'"><span>'+name+' · '+arr.length+'</span></div>';arr.forEach(it=>h+=card(it,false,v));});
+    g.forEach(([name,cls,arr])=>{if(!arr.length)return;if(many)h+='<div class="sec '+cls+'"><span>'+name+'</span></div>';arr.forEach(it=>h+=card(it,false,v));});
   }
   if(v.timeline&&v.rest&&v.rest.length){h+='<div class="sec"><span>Без срока</span></div>';v.rest.forEach(it=>h+=card(it,false,v));}
   if(!items.length)h+='<div class="empty">'+(v.timeline?'Дел нет':'Всё сделано ✓')+'</div>';
@@ -821,7 +797,7 @@ function card({note,list},done,v){
   return '<div class="item'+(done?' done':'')+(note.urgent&&!done?' urgent':'')+'" data-id="'+note.id+'" style="--cc:'+pal(list.tint)[1]+'">'+
     '<button class="chk" aria-label="Готово"></button><div class="body"><div class="t">'+(note.urgent&&!done?'⚡ ':'')+esc(note.title||note.text||'Без названия')+'</div>'+
     (note.title&&note.text?'<div class="x">'+esc(note.text)+'</div>':'')+
-    '<div class="s">'+(d?'<span class="d'+(late?' late':'')+'">'+esc(d)+'</span>':'')+(v.listName?'':'<span class="dot"></span>'+esc(list.name))+(note.pc?'<span>📷 '+note.pc+'</span>':'')+'</div></div><button class="more">⋯</button></div>';
+    '<div class="s">'+(d?'<span class="d'+(late?' late':'')+'">'+esc(d)+'</span>':'')+(v.listName?'':'<span class="dot"></span>'+esc(list.name))+'</div></div><button class="more">⋯</button></div>';
 }
 
 document.addEventListener('click',e=>{
@@ -1108,7 +1084,24 @@ async function chooseLook(token) {
   await (await bigWidget(token, '', 'large')).presentLarge();
 }
 
+// копии для стопки догоняют основной скрипт сами (плитка «Обновить Блокнот» меняет только основной)
+function syncCopies() {
+  const num = v => String(v || '0').split('.').map(Number).reduce((a, x, i) => a + x / Math.pow(100, i), 0);
+  try {
+    const f = scriptsFm(); let code = null;
+    for (const p of stackFiles()) {
+      if (p === module.filename) continue;
+      if (f.isFileStoredIniCloud(p) && !f.isFileDownloaded(p)) continue;
+      const theirs = (f.readString(p).match(/const VERSION = '([^']+)'/) || [])[1];
+      if (num(theirs) >= num(VERSION)) continue;
+      code = code || f.readString(module.filename);
+      if (code && code.includes("const VERSION = '" + VERSION + "'")) f.writeString(p, code);
+    }
+  } catch (e) {}
+}
+
 // ---------- запуск ----------
+syncCopies();
 const q = args.queryParameters || {};
 const param = args.widgetParameter || nameView() || readView();
 if (config.runsInWidget) {
